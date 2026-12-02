@@ -29,6 +29,22 @@ pnpm --dir demo dev
 The page plays the audio with the word and letter being recited highlighted, tajweed rules
 coloured, repeats marked, and it reloads its data whenever `tawqit` rewrites a file.
 
+### Finer timing (optional)
+
+The engine alone times letters roughly. A phone-level aligner, run on [Modal](https://modal.com),
+times every sound inside each run of joined words, which sharpens word and letter starts and
+gives the length of every held vowel and nasal:
+
+```sh
+uv run python tools/refine.py prepare
+modal run tools/mfa_modal.py --corpus data/refine/corpus --out data/refine/mfa.json
+uv run python tools/refine.py merge
+```
+
+It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
+[Quran-Lab/mfa-quran-hafs](https://huggingface.co/Quran-Lab/mfa-quran-hafs)) and
+`data/text/quran-transcript/uthmani.xml` (the Tanzil text that dictionary is keyed on).
+
 ## How it works
 
 1. **Listen.** A 19 MB letter-recognition model (quran-asr-tiny) scores the audio in overlapping
@@ -49,8 +65,10 @@ On 238 passages from 8 reciters the model was not trained on, each given with no
 - Ayah starts and ends, and word edges at a mid-ayah pause, within 20 ms of where the sound
   starts or stops for 86–94% of edges on clean audio (81–89% with 10 dB background noise).
   Truth here is read from the signal, on the 55 passages quiet enough to allow it.
-- Words spoken with no pause before them: about 21 ms median error, checked only on words that
-  begin with a hissing sound.
+- Words spoken with no pause before them: about 20 ms median error with the engine alone and
+  8 ms with the finer timing (50% and 80% within 20 ms), checked only on words that begin with
+  a hissing sound.
+- Letters inside a word, checked the same way: 16 ms median alone, 7 ms with the finer timing.
 - Clips of 10 seconds or more are placed correctly 97–98% of the time and wrongly 0.3%; clips of
   3 to 5 seconds are often ambiguous, and the ambiguity is reported.
 - 76–93 times faster than real time on four CPU threads.
@@ -66,11 +84,21 @@ Each number comes from a script under `experiments/`.
 - **Accuracy against human labels.** There are none yet. A second aligner of a different kind
   disagrees with this one by more than 300 ms on 7–9% of unpaused word starts, mostly where a
   nasal sound merges two words, and nothing here can say which is right.
-- **Letter timing.** It is shown in the demo but has not been measured.
-- **Tajweed.** The colours are the rules the text calls for, not a measurement of what the
-  reciter did.
+- **Letter timing.** Measured only where a hissing letter follows a voiced one. Where two
+  like sounds meet (a vowel into a nasal, say) nothing here can check it.
+- **Tajweed.** The colours are the rules the text calls for. Held lengths are measured, but
+  the "count" they are expressed in is estimated from the reciter's own natural madds.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
+
+## Playing audio against the timings
+
+Timings are in the time of the decoded audio. Some MP3 files have no seek table, and a
+browser then guesses a position from the nominal bitrate when asked to seek. In one of the
+test recordings that guess runs ahead by 0.47%: 0.8 s three minutes in, 5.6 s at twenty
+minutes, which looks like the highlight lagging by a word or two. `tawqit` therefore writes a
+lossless FLAC copy next to its results (`data/demo/audio/`), which seeks exactly, and the demo
+plays that. Anyone using the timings with the original files needs to check this first.
 
 ## Layout
 
@@ -78,6 +106,7 @@ Each number comes from a script under `experiments/`.
 - `experiments/` — one folder per experiment, each a script that reproduces its numbers.
 - `demo/` — the page (Vite, Solid 2).
 - `tools/fetch_data.py` — downloads what `data/` needs.
+- `tools/refine.py`, `tools/mfa_modal.py` — the optional finer timing.
 - `data/` — not in the repository.
 
 ## Credits and licences of what this builds on

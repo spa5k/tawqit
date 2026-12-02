@@ -10,24 +10,35 @@ export type Word = {
   cuts: number[]; // where each letter starts in `text`
   letters: number[]; // when each letter starts, in seconds; empty if unknown
   rules: (Rule | null)[]; // the tajweed rule on each letter
+  fine?: boolean; // timed sound by sound by the phone-level aligner
+  held?: (number | null)[]; // how long each letter's held sound (long vowel, nasal) lasted
+  sound?: ("vowel" | "nasal" | null)[]; // which of the two it was
+  coarse?: [number, number]; // the word's start and end before refinement
   parts: Part[]; // the three lists above, joined, for drawing
 };
 
 /** One letter as a reader sees it: a base letter with the marks written on it. */
-export type Part = { text: string; start: number | null; rule: Rule | null };
+export type Part = {
+  text: string;
+  start: number | null;
+  end: number;
+  rule: Rule | null;
+  held: number | null;
+  sound: "vowel" | "nasal" | null;
+};
 
 export const RULES = {
-  madd_2: { group: "madd2", name: "natural madd, 2 counts" },
-  madd_246: { group: "madd246", name: "madd before a stop, 2, 4 or 6 counts" },
-  madd_munfasil: { group: "madd45", name: "separated madd, 4 to 5 counts" },
-  madd_muttasil: { group: "madd45", name: "connected madd, 4 to 5 counts" },
-  madd_6: { group: "madd6", name: "necessary madd, 6 counts" },
-  ghunnah: { group: "ghunnah", name: "ghunnah, nasal sound held 2 counts" },
-  ikhfa: { group: "ikhfa", name: "ikhfa, noon hidden in the next letter" },
-  ikhfa_shafawi: { group: "ikhfa", name: "ikhfa of meem before ba" },
-  iqlab: { group: "ikhfa", name: "iqlab, noon turned to meem before ba" },
-  idghaam_ghunnah: { group: "idgham", name: "idgham with ghunnah, noon merged into the next letter" },
-  idghaam_shafawi: { group: "idgham", name: "idgham of meem into meem" },
+  madd_2: { group: "madd2", name: "natural madd, 2 counts", counts: "2" },
+  madd_246: { group: "madd246", name: "madd before a stop, 2, 4 or 6 counts", counts: "2, 4 or 6" },
+  madd_munfasil: { group: "madd45", name: "separated madd, 4 to 5 counts", counts: "4 to 5" },
+  madd_muttasil: { group: "madd45", name: "connected madd, 4 to 5 counts", counts: "4 to 5" },
+  madd_6: { group: "madd6", name: "necessary madd, 6 counts", counts: "6" },
+  ghunnah: { group: "ghunnah", name: "ghunnah, nasal sound held 2 counts", counts: "2" },
+  ikhfa: { group: "ikhfa", name: "ikhfa, noon hidden in the next letter", counts: "2" },
+  ikhfa_shafawi: { group: "ikhfa", name: "ikhfa of meem before ba", counts: "2" },
+  iqlab: { group: "ikhfa", name: "iqlab, noon turned to meem before ba", counts: "2" },
+  idghaam_ghunnah: { group: "idgham", name: "idgham with ghunnah, noon merged into the next letter", counts: "2" },
+  idghaam_shafawi: { group: "idgham", name: "idgham of meem into meem", counts: "2" },
   idghaam_no_ghunnah: { group: "merge", name: "idgham without ghunnah, noon merged into lam or ra" },
   idghaam_mutajanisayn: { group: "merge", name: "idgham of two letters from one place of articulation" },
   idghaam_mutaqaribayn: { group: "merge", name: "idgham of two letters from nearby places of articulation" },
@@ -35,8 +46,9 @@ export const RULES = {
   hamzat_wasl: { group: "silent", name: "hamzat wasl, silent when joined to the word before" },
   lam_shamsiyyah: { group: "silent", name: "lam before a sun letter, not sounded" },
   silent: { group: "silent", name: "written but not sounded" },
-} as const;
+} as const satisfies Record<string, { group: string; name: string; counts?: string }>;
 export type Rule = keyof typeof RULES;
+export const countsFor = (rule: Rule): string | undefined => (RULES[rule] as { counts?: string }).counts;
 
 export const LEGEND: { group: string; label: string }[] = [
   { group: "madd2", label: "madd 2" },
@@ -57,6 +69,7 @@ export type Recording = {
   took: number;
   made: string;
   pieces: { start: number; end: number; words: number }[];
+  count_s?: number | null; // seconds per count for this reciter, from their natural madds
   words: Word[];
 };
 
@@ -83,7 +96,10 @@ export async function fetchRecording(name: string): Promise<Recording> {
     word.parts = cuts.map((from, k) => ({
       text: forMushafFont(word.text.slice(from, cuts[k + 1])),
       start: word.letters?.[k] ?? null,
+      end: word.letters?.[k + 1] ?? word.end,
       rule: word.rules?.[k] ?? null,
+      held: word.held?.[k] ?? null,
+      sound: word.sound?.[k] ?? null,
     }));
     word.text = forMushafFont(word.text);
   }

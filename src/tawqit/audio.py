@@ -25,6 +25,23 @@ def decode(path: str, *, filters: str | None = None) -> np.ndarray:
     return np.frombuffer(out.stdout, dtype=np.float32).copy()
 
 
+def playable(path: str, out: str) -> None:
+    """Write a copy of the audio that a player can seek in exactly: lossless FLAC.
+
+    Many MP3 files carry no seek table, and a player then guesses a position from the
+    nominal bitrate. Where the frames are a touch smaller than that bitrate implies, the
+    guess runs ahead: in one 25-minute recitation, by 0.8 s three minutes in and 5.6 s by
+    twenty minutes. Timings are in the decoded audio's own time, so they need audio that
+    seeks in that time too.
+    """
+    done = subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", path, "-vn", "-c:a", "flac", out],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+    )  # fmt: skip
+    if done.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed on {path}: {done.stderr.decode(errors='replace')[:300]}")
+
+
 def _mel(f: float) -> float:
     return 1127.0 * math.log(1.0 + f / 700.0)
 

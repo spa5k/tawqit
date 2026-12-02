@@ -272,7 +272,7 @@ code {
 
 .word {
   display: inline-block;
-  padding: 0 0.2em;
+  padding: 0 0.08em;
   line-height: 1.7;
   border-radius: 6px;
   cursor: pointer;
@@ -392,6 +392,34 @@ code {
 /* The letter sounding now. Only colour and background: a box or padding here would break the
    word's joined script. */
 .word .on {
-  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  --strong: color-mix(in srgb, var(--accent) 55%, transparent);
+  --soft: color-mix(in srgb, var(--accent) 18%, transparent);
+  /* The script runs right to left, so the letter fills from its right edge. */
+  background: linear-gradient(to left, var(--strong) var(--through, 0%), var(--soft) var(--through, 0%));
   border-radius: 3px;
+}
+
+.held {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.held b {
+  font-weight: 650;
+}
+
+.meter {
+  align-self: center;
+  width: 5rem;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
 }

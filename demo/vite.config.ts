@@ -57,7 +57,9 @@ function results(): Plugin {
           if (kind === "recordings") return json(res, 200, await read(name));
           if (kind === "audio") {
             // The page seeks by asking for byte ranges.
-            const path: string = (await read(name)).audio;
+            // The engine writes a copy that seeks exactly; the original may not (see audio.py).
+            const recording = await read(name);
+            const path: string = recording.play ?? recording.audio;
             const size = (await fs.stat(path)).size;
             const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
             let start = 0;
@@ -75,7 +77,7 @@ function results(): Plugin {
               res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
             }
             res.setHeader("Accept-Ranges", "bytes");
-            res.setHeader("Content-Type", "audio/mpeg");
+            res.setHeader("Content-Type", path.endsWith(".flac") ? "audio/flac" : "audio/mpeg");
             res.setHeader("Content-Length", end - start + 1);
             return createReadStream(path, { start, end }).pipe(res);
           }

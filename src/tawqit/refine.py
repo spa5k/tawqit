@@ -1,0 +1,308 @@
+"""Finer timing from a phone-level aligner, inside the frame the engine has already found.
+
+The engine knows which words were recited and where the reciter paused, and its word edges
+next to a pause are good. What it cannot do well is time the sounds inside a run of joined
+words: it marks letters in 40 ms steps and has no notion of a vowel. A phone-level aligner
+(the Montreal Forced Aligner with the Quran-Lab Hafs model) can, given the right words for a
+short stretch. So each recording is cut into breath groups, the words between two pauses, and
+the aligner times every sound in each group. From that come:
+
+  - word boundaries inside a group (the group's own two edges stay the engine's);
+  - when each letter begins, and how long each held sound (a long vowel, a nasal) lasts.
+
+The aligner runs elsewhere (tools/mfa_modal.py); this module writes what it needs and folds
+back what it returns.
+"""
+
+import json
+import re
+import wave as wave_files
+from pathlib import Path
+
+import numpy as np
+
+from .audio import SAMPLE_RATE
+from .letters import assign
+from .signal import BAND_HOP_S
+from .text import Corpus
+
+PAUSE_S = 0.05  # words further apart than this are in different breath groups
+MAX_GROUP_S = 25.0
+PAD_S = 0.2  # silence kept around a group, for the aligner to settle in
+# The aligner's times run early by this much: measured against where a hiss begins and where
+# speech starts after a silence (experiment 3), 30 ms in both.
+SHIFT_S = 0.03
+EDGE_DOUBT_S = 0.5  # how far inside the engine's edge the aligner's must be to prompt a second look
+LULL_LEVEL = 0.16
+LULL_S = 0.12
+BURST_RISE = 0.3  # a jump this large in sound activity within 30 ms
+# How far from where the engine heard a word begin the aligner's boundary may be and still be
+# believed. The engine's own error there is about 20 ms at the median and 66 ms at the 90th
+# percentile (experiment 2).
+NEAR_EARLY_S = 0.15
+NEAR_LATE_S = 0.12
+MERGING = {
+    "idghaam_ghunnah", "idghaam_no_ghunnah", "idghaam_shafawi", "idghaam_mutajanisayn", "idghaam_mutaqaribayn",
+    "ikhfa", "ikhfa_shafawi", "iqlab",
+}  # fmt: skip
+NASAL = set("ںن۾م")
+# The short vowel that begins each long one, in the aligner's phones.
+SHORT_OF = {"ا": "َ", "ٲ": "َ", "ۥ": "ُ", "ۦ": "ِ"}
+
+
+def reference_words(path: str | Path) -> dict[tuple[int, int], list[str]]:
+    """The Quran in the spelling the aligner's dictionary is keyed on (Tanzil Uthmani 1.1)."""
+    words: dict[tuple[int, int], list[str]] = {}
+    surah = 0
+    pattern = r'<sura index="(\d+)"|<aya index="(\d+)" text="([^"]*)"'
+    for m in re.finditer(pattern, Path(path).read_text(encoding="utf-8")):
+        if m.group(1):
+            surah = int(m.group(1))
+        else:
+            words[(surah, int(m.group(2)))] = m.group(3).split()
+    return words
+
+
+def groups(words: list[dict]) -> list[list[int]]:
+    """Runs of words recited without a pause, as indices into `words`."""
+    out: list[list[int]] = []
+    for i, w in enumerate(words):
+        joined = out and w["start"] - words[i - 1]["end"] <= PAUSE_S
+        if joined and w["end"] - words[out[-1][0]]["start"] <= MAX_GROUP_S:
+            out[-1].append(i)
+        else:
+            out.append([i])
+    return out
+
+
+def _tokens(word: dict, reference: dict, corpus: Corpus) -> list[str] | None:
+    """The word as the aligner's dictionary spells it; a basmala unit is four of its words."""
+    if word["word"] == 0:
+        return reference[(1, 1)]
+    key = (word["surah"], word["ayah"])
+    first, last = corpus.ayah_words[key]
+    if len(reference[key]) != last - first + 1:
+        return None  # the two texts split this ayah into words differently
+    return [reference[key][word["word"] - 1]]
+
+
+def prepare(
+    name: str, words: list[dict], wave: np.ndarray, reference: dict, corpus: Corpus, out: Path, stem: str = ""
+) -> list[dict]:
+    """Write one clip and its text per breath group under `out/name/`; return what was written.
+
+    The aligner adapts to each folder as one voice, so `name` should be the reciter; `stem`
+    keeps apart the clips of several recordings by the same reciter.
+    """
+    folder = out / name
+    folder.mkdir(parents=True, exist_ok=True)
+    total = wave.shape[0] / SAMPLE_RATE
+    index = []
+    for g, members in enumerate(groups(words)):
+        tokens = [_tokens(words[i], reference, corpus) for i in members]
+        if any(t is None for t in tokens):
+            continue
+        before = words[members[0] - 1]["end"] if members[0] else 0.0
+        after = words[members[-1] + 1]["start"] if members[-1] + 1 < len(words) else total
+        lo = max(words[members[0]]["start"] - PAD_S, before, 0.0)
+        hi = min(words[members[-1]]["end"] + PAD_S, after, total)
+        clip = np.clip(wave[int(lo * SAMPLE_RATE) : int(hi * SAMPLE_RATE)] * 32767, -32768, 32767).astype(np.int16)
+        if clip.shape[0] < SAMPLE_RATE // 10:
+            continue
+        with wave_files.open(str(folder / f"{stem}{g:05d}.wav"), "wb") as f:
+            f.setnchannels(1)
+            f.setsampwidth(2)
+            f.setframerate(SAMPLE_RATE)
+            f.writeframes(clip.tobytes())
+        (folder / f"{stem}{g:05d}.lab").write_text(" ".join(t for ts in tokens for t in ts), encoding="utf-8")
+        index.append({"id": f"{name}/{stem}{g:05d}", "words": members, "offset": lo, "tokens": [len(t) for t in tokens]})
+    return index
+
+
+def _vowels_with_their_letters(runs: list, phones: list) -> list:
+    """Give a long vowel's letter the short vowel that begins it.
+
+    The aligner's dictionary writes a long vowel as a short one followed by a lengthening
+    ("fu" + "u:"). The two are one sound, and where the aligner divides them means nothing. A
+    reader sees the consonant and then the vowel letter held, so the whole vowel goes to the
+    vowel letter and counts towards its length.
+    """
+    out = list(runs)
+    previous = None
+    for j, run in enumerate(out):
+        if run is None:
+            continue
+        head = phones[run[0]][2]
+        if (
+            previous is not None
+            and head.endswith("+")
+            and phones[run[0] - 1][2] == SHORT_OF.get(head[0])
+            and out[previous][1] == run[0]
+            and out[previous][1] - out[previous][0] > 1
+        ):
+            out[previous] = (out[previous][0], run[0] - 1)
+            out[j] = (run[0] - 1, run[1])
+        previous = j
+    return out
+
+
+def _lull(activity: np.ndarray, lo: float, hi: float, *, last: bool) -> float | None:
+    """The edge of a lull between `lo` and `hi` seconds: where the first one begins, or with
+    `last` where the last one ends. A lull is LULL_S or more of sound fainter than LULL_LEVEL,
+    a looser test than the engine's own for silence. None if the sound never lets up."""
+    a, b = max(int(lo / BAND_HOP_S), 0), min(int(hi / BAND_HOP_S), activity.shape[0])
+    quiet = np.concatenate([[False], activity[a:b] < LULL_LEVEL, [False]])
+    edges = np.flatnonzero(quiet[1:] != quiet[:-1])
+    lulls = [(s, e) for s, e in zip(edges[::2], edges[1::2]) if (e - s) * BAND_HOP_S >= LULL_S]
+    if not lulls:
+        return None
+    if last:
+        return (a + lulls[-1][1]) * BAND_HOP_S
+    start = a + lulls[0][0]
+    while start > 0 and activity[start - 1] < LULL_LEVEL:
+        start -= 1  # the lull was already under way where the search began
+    return start * BAND_HOP_S
+
+
+def _burst(activity: np.ndarray, lo: float, hi: float) -> float | None:
+    """Where the sound jumps up sharply between `lo` and `hi` seconds, as a new voice does
+    when it starts; None if it only carries on or fades."""
+    a, b = max(int(lo / BAND_HOP_S), 3), min(int(hi / BAND_HOP_S), activity.shape[0])
+    if b <= a:
+        return None
+    rise = activity[a:b] - activity[a - 3 : b - 3]
+    at = int(rise.argmax())
+    return (a + at - 3) * BAND_HOP_S if rise[at] >= BURST_RISE else None
+
+
+def merge(words: list[dict], index: list[dict], aligned: dict, activity: np.ndarray | None = None) -> dict:
+    """Fold the aligner's answer into `words` in place; return counts of what happened.
+
+    A word the aligner timed gets `fine: true`, letter times from its phones, and for each
+    letter `held`, how long its held sound lasted (None if it has none), and `sound`, whether
+    that was a long vowel or a nasal. Its old times are kept
+    in `coarse`. A group the aligner could not do is left as it was. `activity` is the
+    recording's sound activity (signal.activity), used to second-guess a group's outer edges.
+    """
+    done = skipped = kept = 0
+    for group in index:
+        answer = aligned.get(group["id"])
+        spoken = [w for w in answer["words"] if w[2] not in ("", "<eps>")] if answer else []
+        if len(spoken) != sum(group["tokens"]):
+            skipped += len(group["words"])
+            continue
+        phones = [p for p in answer["phones"] if p[2] not in ("", "sil", "spn")]
+        at = 0
+        spans = []
+        for count in group["tokens"]:
+            spans.append((spoken[at][0], spoken[at + count - 1][1]))
+            at += count
+        members = group["words"]
+        shift = group["offset"] + SHIFT_S
+        for i in members:
+            word = words[i]
+            if "coarse" in word:  # merging again: start from the engine's own times
+                word["start"], word["end"] = word["coarse"]
+                word["letters"] = word["coarse_letters"]
+            word["coarse"] = [word["start"], word["end"]]
+            word["coarse_letters"] = word["letters"]
+        # Where one word gives way to the next inside the group. The aligner is finer than the
+        # engine but sometimes slides a boundary a long way, taking a breath or a held vowel
+        # for the next word's first sound. The engine's letter marks say roughly when each
+        # word begins, so the aligner's boundary is taken only near that; otherwise the
+        # engine's stands. Where tajweed merges the two words into one held nasal sound, the
+        # engine's marks fall anywhere inside it, and there the aligner is given more room:
+        # back to the last sound before the nasal.
+        joins = []
+        for k in range(1, len(members)):
+            before, word = words[members[k - 1]], words[members[k]]
+            wanted, heard = spans[k][0] + shift, word["coarse"][0]
+            times = before["coarse_letters"]
+            merged = (before.get("rules") or [None])[-1] in MERGING or (word.get("rules") or [None])[0] in MERGING
+            if merged:
+                earliest = (times[-2] if len(times) > 1 else before["coarse"][0]) - NEAR_EARLY_S
+            else:
+                earliest = heard - NEAR_EARLY_S
+            near = earliest <= wanted <= heard + NEAR_LATE_S
+            joins.append(wanted if near else heard)
+            kept += not near
+        for k, (i, (a, b)) in enumerate(zip(members, spans)):
+            word = words[i]
+            # The group's own two edges are next to a pause, where the engine is the better
+            # judge: it reads them off the silence. But it needs a clear silence, and where
+            # other speech follows closely (a translator, say) it can run a word on into it.
+            # So where the aligner puts the edge far inside the engine's, the stretch between
+            # is searched for a fainter lull, or failing that a sudden burst of new sound, and
+            # the edge moves there. If the voice simply carries on (a long final madd, which
+            # the aligner cuts short), it stays.
+            if k:
+                word["start"] = round(joins[k - 1], 3)
+            elif activity is not None and a + shift - word["start"] > EDGE_DOUBT_S:
+                word["start"] = round(_lull(activity, word["start"], a + shift + 0.1, last=True) or word["start"], 3)
+            if k + 1 < len(members):
+                # The aligner may have found a short gap after the word; keep it, but never
+                # let the word run past where the next one starts.
+                word["end"] = round(max(min(b + shift, joins[k]), word["start"] + 0.02), 3)
+            elif activity is not None and word["end"] - (b + shift) > EDGE_DOUBT_S:
+                found = _lull(activity, b + shift - 0.3, word["end"], last=False)
+                # No lull at all: another voice may have come straight in on top of the fade.
+                found = found or _burst(activity, b + shift - 0.15, min(b + shift + 0.6, word["end"]))
+                word["end"] = round(max(found or word["end"], word["start"] + 0.02), 3)
+            mine = [p for p in phones if p[0] >= a - 1e-6 and p[1] <= b + 1e-6]
+            runs = _vowels_with_their_letters(assign(word["text"], [p[2] for p in mine]), mine)
+            rules = word.get("rules") or []
+            starts: list[float | None] = []
+            held: list[float | None] = []
+            kinds: list[str | None] = []
+            for j, run in enumerate(runs):
+                if run is None:
+                    starts.append(None)
+                    held.append(None)
+                    kinds.append(None)
+                    continue
+                starts.append(mine[run[0]][0] + shift)
+                long, kind = 0.0, None
+                for at in range(run[0], run[1]):
+                    symbol = mine[at][2]
+                    if not symbol.endswith("+"):
+                        continue
+                    if symbol[0] in SHORT_OF:
+                        kind = "vowel"
+                        long += mine[at][1] - mine[at][0]
+                        if at > run[0] and mine[at - 1][2] == SHORT_OF[symbol[0]]:
+                            long += mine[at - 1][1] - mine[at - 1][0]
+                    elif symbol[0] in NASAL or (symbol[0] in "وي" and j < len(rules) and rules[j] == "idghaam_ghunnah"):
+                        kind = kind or "nasal"
+                        long += mine[at][1] - mine[at][0]
+                held.append(round(long, 3) if long else None)
+                kinds.append(kind if long else None)
+            # A silent letter has no moment of its own: it goes with the next sounded letter.
+            following = word["end"]
+            for j in range(len(starts) - 1, -1, -1):
+                if starts[j] is None:
+                    starts[j] = following
+                following = starts[j]
+            if starts:
+                starts[0] = word["start"]
+            word["letters"] = [round(min(max(t, word["start"]), word["end"]), 3) for t in starts]
+            word["held"] = held
+            word["sound"] = kinds
+            word["fine"] = True
+            done += 1
+    return {"refined": done, "left as they were": skipped, "boundaries left to the engine": kept}
+
+
+def count_unit(words: list[dict]) -> float | None:
+    """Seconds per count for this reciter: half the usual length of a natural madd, which is
+    two counts by definition. A natural madd is a long vowel no rule lengthens further. None
+    if there are too few to say."""
+    natural = [
+        h for w in words if w.get("fine")
+        for h, kind, rule in zip(w.get("held", []), w.get("sound", []), w.get("rules") or [None] * len(w.get("held", [])))
+        if h and kind == "vowel" and rule in (None, "madd_2")
+    ]  # fmt: skip
+    return round(float(np.median(natural)) / 2, 4) if len(natural) >= 15 else None
+
+
+def load(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))

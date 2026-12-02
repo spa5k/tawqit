@@ -13,14 +13,32 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .acoustic import Acoustic
-from .audio import SAMPLE_RATE, decode
+from .audio import SAMPLE_RATE, decode, playable
 from .locate import Locator
 from .letters import Tajweed, spans
 from .text import Corpus
-from .track import transcribe
+from .track import Transcript, transcribe
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
+
+
+def rows(result: Transcript, corpus: Corpus, tajweed: Tajweed | None) -> list[dict]:
+    """The timed words as plain rows, with their text, letters and tajweed rules."""
+    first, last = corpus.ayah_words[(1, 1)]
+    basmala = " ".join(w.text for w in corpus.words[first : last + 1])
+    out = []
+    for w in result.words:
+        row = asdict(w)
+        row["start"], row["end"] = round(w.start, 3), round(w.end, 3)
+        row["confidence"] = round(w.confidence, 3)
+        row["text"] = corpus.words[corpus.ayah_words[(w.surah, w.ayah)][0] + w.word - 1].text if w.word else basmala
+        # Where each letter starts in the text, when it starts in the audio, and its tajweed rule.
+        row["cuts"] = [a for a, _ in spans(row["text"])]
+        row["letters"] = [round(t, 3) for t in w.letters] if len(w.letters) == len(row["cuts"]) else []
+        row["rules"] = tajweed.rules(w.surah, w.ayah, w.word, row["text"]) if tajweed and w.word else []
+        out.append(row)
+    return out
 
 
 def main() -> None:
@@ -46,29 +64,22 @@ def main() -> None:
     locator = Locator(corpus)
     acoustic = Acoustic(args.model / "model.int8.onnx", args.model / "tokens.txt", threads=args.threads)
     tajweed = Tajweed(args.tajweed) if (args.tajweed / "tajweed.json").exists() else None
-    first, last = corpus.ayah_words[(1, 1)]
-    basmala = " ".join(w.text for w in corpus.words[first : last + 1])
     for file in files:
         wave = decode(str(file))
         seconds = wave.shape[0] / SAMPLE_RATE
         started = time.perf_counter()
         result = transcribe(wave, acoustic, corpus, locator)
         took = time.perf_counter() - started
-        words = []
-        for w in result.words:
-            row = asdict(w)
-            row["start"], row["end"] = round(w.start, 3), round(w.end, 3)
-            row["confidence"] = round(w.confidence, 3)
-            row["text"] = corpus.words[corpus.ayah_words[(w.surah, w.ayah)][0] + w.word - 1].text if w.word else basmala
-            # Where each letter starts in the text, when it starts in the audio, and its tajweed rule.
-            row["cuts"] = [a for a, _ in spans(row["text"])] if w.word else []
-            row["letters"] = [round(t, 3) for t in w.letters] if len(w.letters) == len(row["cuts"]) else []
-            row["rules"] = tajweed.rules(w.surah, w.ayah, w.word, row["text"]) if tajweed and w.word else []
-            words.append(row)
+        words = rows(result, corpus, tajweed)
         name = "_".join(file.with_suffix("").parts[-2:])
+        play = args.out / "audio" / f"{name}.flac"
+        if not play.exists() or play.stat().st_mtime < file.stat().st_mtime:
+            play.parent.mkdir(parents=True, exist_ok=True)
+            playable(str(file), str(play))
         out = {
             "name": name,
             "audio": str(file),
+            "play": str(play),  # the same audio, in a form a player can seek in exactly
             "seconds": round(seconds, 2),
             "took": round(took, 2),
             "made": time.strftime("%Y-%m-%d %H:%M:%S"),

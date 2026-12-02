@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createSignal, Errored, For, Loading, onSettled, refresh, Show } from "solid-js";
-import { audioUrl, clock, fetchRecording, fetchRecordings, LEGEND, type Recording, RULES, type Word } from "./api";
+import { createEffect, createMemo, createSignal, Errored, For, isPending, Loading, onSettled, refresh, Show } from "solid-js";
+import { audioUrl, clock, countsFor, fetchRecording, fetchRecordings, LEGEND, type Recording, RULES, type Word } from "./api";
 
 /** Consecutive words of one ayah, as they were recited. A repeat starts a new block. */
 type Block = {
@@ -96,7 +96,7 @@ export function App() {
             </For>
           </select>
           <span class="live" title="This page reloads its data whenever a result file changes">
-            <i /> live{updated() ? ` · updated ${updated()}` : ""}
+            <i /> {isPending(() => recording()) ? "loading…" : `live${updated() ? ` · updated ${updated()}` : ""}`}
           </span>
         </header>
         <Show
@@ -141,6 +141,7 @@ function Player(props: { recording: Recording }) {
       ayahs: new Set(quran.map((w) => `${w.surah}:${w.ayah}`)).size,
       repeats: quran.filter((w) => w.repeat).length,
       unsure: quran.filter((w) => w.confidence < 0.5).length,
+      fine: quran.filter((w) => w.fine).length,
     };
   });
 
@@ -178,14 +179,35 @@ function Player(props: { recording: Recording }) {
     };
   });
 
+  // The letter sounding now, and how far through it we are (0 to 1).
+  const part = createMemo(() => {
+    const at = letter();
+    return at ? words()[at[0]].parts[at[1]] : undefined;
+  });
+  const through = createMemo(() => {
+    const p = part();
+    if (!p || p.start === null || p.end <= p.start) return 0;
+    return Math.min(Math.max((time() - p.start) / (p.end - p.start), 0), 1);
+  });
+
   // Mark the sounding letter by hand: thousands of letters are on the page and only two change.
+  // It fills as it is held, so a stretched sound can be seen stretching.
+  let sounding: HTMLElement | null = null;
   createEffect(
     () => letter(),
     (now) => {
-      const el = now && document.getElementById(`l${now[0]}_${now[1]}`);
-      el?.classList.add("on");
-      return () => el?.classList.remove("on");
+      sounding = now ? document.getElementById(`l${now[0]}_${now[1]}`) : null;
+      sounding?.classList.add("on");
+      return () => {
+        sounding?.classList.remove("on");
+        sounding?.style.removeProperty("--through");
+        sounding = null;
+      };
     },
+  );
+  createEffect(
+    () => through(),
+    (share) => sounding?.style.setProperty("--through", `${(share * 100).toFixed(1)}%`),
   );
 
   // Keep the word being spoken in view.
@@ -249,6 +271,16 @@ function Player(props: { recording: Recording }) {
           <span title="Words the model gave a confidence under 0.5; underlined below">
             <b>{stats().unsure}</b> unsure
           </span>
+          <span title="Words timed sound by sound by the phone-level aligner; the rest have the engine's rougher letter times">
+            <b>{stats().words ? Math.round((stats().fine / stats().words) * 100) : 0}%</b> timed by sound
+          </span>
+          <Show when={props.recording.count_s}>
+            {(unit) => (
+              <span title="Half the usual length of this reciter's natural madd, which is two counts">
+                one count ≈ <b>{Math.round(unit() * 1000)} ms</b>
+              </span>
+            )}
+          </Show>
           <span>
             <b>{clock(props.recording.seconds)}</b> in {props.recording.took.toFixed(1)} s (
             {Math.round(props.recording.seconds / props.recording.took)}× real time)
@@ -286,8 +318,30 @@ function Player(props: { recording: Recording }) {
                         {/* A tatweel on each side keeps the letter in its joined shape. */}
                         {`ـ${w().parts[at()[1]]?.text ?? ""}ـ`}
                       </span>
-                      <Show when={w().parts[at()[1]]?.rule} fallback={<span class="muted">no rule</span>}>
+                      <Show
+                        when={w().parts[at()[1]]?.rule}
+                        fallback={<span class="muted">{part()?.sound === "vowel" ? "long vowel" : "no rule"}</span>}
+                      >
                         {(rule) => <span class={`t-${RULES[rule()].group}`}>{RULES[rule()].name}</span>}
+                      </Show>
+                      <Show when={part()?.held}>
+                        <span class="held">
+                          <span class="meter">
+                            <i style={{ width: `${through() * 100}%` }} />
+                          </span>
+                          held {part()!.held!.toFixed(2)} s
+                          <Show when={props.recording.count_s}>
+                            {(unit) => (
+                              <>
+                                {" "}
+                                ≈ <b>{(part()!.held! / unit()).toFixed(1)} counts</b>
+                              </>
+                            )}
+                          </Show>
+                          <Show when={part()!.rule ? countsFor(part()!.rule!) : part()!.sound === "vowel" && "2"}>
+                            {(counts) => <span class="muted">· rule: {counts()}</span>}
+                          </Show>
+                        </span>
                       </Show>
                     </span>
                   )}
@@ -316,10 +370,11 @@ function Player(props: { recording: Recording }) {
                 <p dir="rtl">
                   <For each={b().words} keyed={(w) => w.index}>
                     {(w) => (
+                      <>
                       <span
                         id={`w${w().index}`}
                         class={["word", { now: current() === w().index, unsure: w().word.confidence < 0.5 }]}
-                        title={`${w().word.start.toFixed(2)}–${w().word.end.toFixed(2)} s · confidence ${w().word.confidence.toFixed(2)}`}
+                        title={`${w().word.start.toFixed(2)}–${w().word.end.toFixed(2)} s · confidence ${w().word.confidence.toFixed(2)}${w().word.fine ? "" : " · letters timed roughly"}`}
                         onClick={() => seek(w().word.start)}
                       >
                         <For each={w().word.parts} keyed={false}>
@@ -333,7 +388,8 @@ function Player(props: { recording: Recording }) {
                             </span>
                           )}
                         </For>
-                      </span>
+                      </span>{" "}
+                      </>
                     )}
                   </For>
                 </p>
