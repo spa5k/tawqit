@@ -1,0 +1,397 @@
+/* KFGQPC HAFS Uthmanic Script 2.2, the typeface of the Madinah mushaf, unmodified. Free to use,
+   copy and distribute under the licence embedded in the file; it may not be altered or sold. */
+@font-face {
+  font-family: "KFGQPC Hafs";
+  src: url("/fonts/UthmanicHafs_V22.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #fbfaf7;
+  --panel: #ffffff;
+  --ink: #1d1c1a;
+  --muted: #76726a;
+  --line: #e4e0d8;
+  --accent: #1f7a5c;
+  --accent-soft: #d9efe6;
+  --warn: #b7791f;
+  --warn-soft: #fbefd6;
+  --top: 46px;
+  --t-madd2: #a16207;
+  --t-madd246: #c2410c;
+  --t-madd45: #dc2626;
+  --t-madd6: #7f1d1d;
+  --t-ghunnah: #15803d;
+  --t-ikhfa: #0f766e;
+  --t-idgham: #7e22ce;
+  --t-merge: #64748b;
+  --t-qalqalah: #1d4ed8;
+  --t-silent: #a8a29e;
+  font: 14px/1.45 system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151614;
+    --panel: #1d1f1c;
+    --ink: #ebe9e3;
+    --muted: #96938b;
+    --line: #30322e;
+    --accent: #58c79f;
+    --accent-soft: #1f4034;
+    --warn: #e0a94a;
+    --warn-soft: #3b2f17;
+    --t-madd2: #eab308;
+    --t-madd246: #fb923c;
+    --t-madd45: #f87171;
+    --t-madd6: #fca5a5;
+    --t-ghunnah: #4ade80;
+    --t-ikhfa: #2dd4bf;
+    --t-idgham: #c084fc;
+    --t-merge: #94a3b8;
+    --t-qalqalah: #60a5fa;
+    --t-silent: #78716c;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.note {
+  margin: 3rem auto;
+  max-width: 34rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+code {
+  font: 12px ui-monospace, monospace;
+  background: var(--line);
+  padding: 0.1em 0.4em;
+  border-radius: 4px;
+}
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: var(--top);
+  padding: 0 1.25rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.top h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.top select {
+  flex: 1;
+  min-width: 0;
+  max-width: 40rem;
+  font: inherit;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: inherit;
+}
+
+.live {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.live i {
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-right: 0.3em;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.bar {
+  position: sticky;
+  top: var(--top);
+  z-index: 1;
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.bar audio {
+  width: 100%;
+  height: 36px;
+}
+
+.timeline {
+  position: relative;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--line);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.band.odd {
+  background: color-mix(in srgb, var(--accent) 85%, transparent);
+}
+
+.band.repeat {
+  background: var(--warn);
+}
+
+.band.basmala {
+  background: var(--muted);
+}
+
+.head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
+.facts,
+.now-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1.25rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.facts b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.facts label {
+  margin-left: auto;
+  cursor: pointer;
+}
+
+.now-line {
+  min-height: 2.4rem;
+  color: var(--ink);
+}
+
+.now-line .ref {
+  font: 600 13px ui-monospace, monospace;
+  color: var(--accent);
+}
+
+.now-line .ar {
+  font: 26px/1.5 "KFGQPC Hafs", "Geeza Pro", serif;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.text {
+  max-width: 62rem;
+  margin: 0 auto;
+  padding: 1rem 1.25rem 6rem;
+}
+
+.ayah {
+  display: grid;
+  grid-template-columns: 6.5rem 1fr;
+  gap: 1rem;
+  align-items: start;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.ayah.repeat {
+  background: linear-gradient(to right, var(--warn-soft), transparent 40%);
+}
+
+.ayah .ref {
+  display: grid;
+  justify-items: start;
+  gap: 0.1rem;
+  margin-top: 0.75rem;
+  padding: 0.2rem 0.4rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font: 600 13px ui-monospace, monospace;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ayah .ref:hover {
+  background: var(--line);
+}
+
+.ayah .ref small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.ayah .ref em {
+  color: var(--warn);
+  font: 600 11px system-ui, sans-serif;
+}
+
+.ayah p {
+  margin: 0;
+  font: 30px/2.2 "KFGQPC Hafs", "Geeza Pro", serif;
+}
+
+.word {
+  display: inline-block;
+  padding: 0 0.2em;
+  line-height: 1.7;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 80ms;
+}
+
+.word:hover {
+  background: var(--line);
+}
+
+.word.unsure {
+  text-decoration: underline dotted var(--warn);
+  text-underline-offset: 0.45em;
+}
+
+.word.now {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.gap {
+  margin: 0.5rem 0;
+  padding: 0.25rem 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  border-bottom: 1px dashed var(--line);
+}
+
+/* Tajweed: one colour per kind of rule, on the letters it governs. */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 1rem;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.legend label {
+  cursor: pointer;
+}
+
+.legend span,
+.now-line [class^="t-"] {
+  font-weight: 600;
+}
+
+.legend .t-madd2,
+.now-line .t-madd2,
+.tajweed .t-madd2 {
+  color: var(--t-madd2);
+}
+
+.legend .t-madd246,
+.now-line .t-madd246,
+.tajweed .t-madd246 {
+  color: var(--t-madd246);
+}
+
+.legend .t-madd45,
+.now-line .t-madd45,
+.tajweed .t-madd45 {
+  color: var(--t-madd45);
+}
+
+.legend .t-madd6,
+.now-line .t-madd6,
+.tajweed .t-madd6 {
+  color: var(--t-madd6);
+}
+
+.legend .t-ghunnah,
+.now-line .t-ghunnah,
+.tajweed .t-ghunnah {
+  color: var(--t-ghunnah);
+}
+
+.legend .t-ikhfa,
+.now-line .t-ikhfa,
+.tajweed .t-ikhfa {
+  color: var(--t-ikhfa);
+}
+
+.legend .t-idgham,
+.now-line .t-idgham,
+.tajweed .t-idgham {
+  color: var(--t-idgham);
+}
+
+.legend .t-merge,
+.now-line .t-merge,
+.tajweed .t-merge {
+  color: var(--t-merge);
+}
+
+.legend .t-qalqalah,
+.now-line .t-qalqalah,
+.tajweed .t-qalqalah {
+  color: var(--t-qalqalah);
+}
+
+.legend .t-silent,
+.now-line .t-silent,
+.tajweed .t-silent {
+  color: var(--t-silent);
+}
+
+.now-line .letter {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding-left: 1.25rem;
+  border-left: 1px solid var(--line);
+}
+
+/* The letter sounding now. Only colour and background: a box or padding here would break the
+   word's joined script. */
+.word .on {
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  border-radius: 3px;
+}
