@@ -65,32 +65,48 @@ def main() -> None:
     acoustic = Acoustic(args.model / "model.int8.onnx", args.model / "tokens.txt", threads=args.threads)
     tajweed = Tajweed(args.tajweed) if (args.tajweed / "tajweed.json").exists() else None
     for file in files:
-        wave = decode(str(file))
-        seconds = wave.shape[0] / SAMPLE_RATE
-        started = time.perf_counter()
-        result = transcribe(wave, acoustic, corpus, locator)
-        took = time.perf_counter() - started
-        words = rows(result, corpus, tajweed)
-        name = "_".join(file.with_suffix("").parts[-2:])
-        play = args.out / "audio" / f"{name}.flac"
-        if not play.exists() or play.stat().st_mtime < file.stat().st_mtime:
-            play.parent.mkdir(parents=True, exist_ok=True)
-            playable(str(file), str(play))
-        out = {
-            "name": name,
-            "audio": str(file),
-            "play": str(play),  # the same audio, in a form a player can seek in exactly
-            "seconds": round(seconds, 2),
-            "took": round(took, 2),
-            "made": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "pieces": [{"start": round(p.start, 2), "end": round(p.end, 2), "words": p.words} for p in result.pieces],
-            "words": words,
-        }
-        # Written whole and then moved into place, so the page never reads half a file.
-        partial = args.out / f".{name}.partial"
-        partial.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-        partial.replace(args.out / f"{name}.json")
-        print(f"{name}: {len(words)} words from {seconds / 60:.1f} min of audio in {took:.1f} s")
+        old = args.out / f"{name_of(file)}.json"
+        title = json.loads(old.read_text(encoding="utf-8")).get("title") if old.exists() else None
+        print(write(file, args.out, acoustic, corpus, locator, tajweed, title=title))
+
+
+def name_of(file: Path) -> str:
+    return "_".join(file.with_suffix("").parts[-2:])
+
+
+def write(
+    file: Path, out: Path, acoustic: Acoustic, corpus: Corpus, locator: Locator, tajweed: Tajweed | None,
+    *, title: str | None = None,
+) -> str:  # fmt: skip
+    """Transcribe one recording into `out`; returns a one-line summary."""
+    wave = decode(str(file))
+    seconds = wave.shape[0] / SAMPLE_RATE
+    started = time.perf_counter()
+    result = transcribe(wave, acoustic, corpus, locator)
+    took = time.perf_counter() - started
+    words = rows(result, corpus, tajweed)
+    name = name_of(file)
+    play = out / "audio" / f"{name}.flac"
+    if not play.exists() or play.stat().st_mtime < file.stat().st_mtime:
+        play.parent.mkdir(parents=True, exist_ok=True)
+        playable(str(file), str(play))
+    record = {
+        "name": name,
+        "title": title,
+        "audio": str(file),
+        "play": str(play),  # the same audio, in a form a player can seek in exactly
+        "seconds": round(seconds, 2),
+        "took": round(took, 2),
+        "made": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "pieces": [{"start": round(p.start, 2), "end": round(p.end, 2), "words": p.words} for p in result.pieces],
+        "formulas": [[round(a, 2), round(b, 2)] for a, b in result.formulas],
+        "words": words,
+    }
+    # Written whole and then moved into place, so the page never reads half a file.
+    partial = out / f".{name}.partial"
+    partial.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    partial.replace(out / f"{name}.json")
+    return f"{name}: {len(words)} words from {seconds / 60:.1f} min of audio in {took:.1f} s"
 
 
 if __name__ == "__main__":

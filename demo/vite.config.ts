@@ -43,6 +43,7 @@ function results(): Plugin {
                 const words = r.words.filter((w: { word: number }) => w.word > 0);
                 return {
                   name: r.name,
+                  title: r.title ?? null,
                   seconds: r.seconds,
                   made: r.made,
                   words: words.length,

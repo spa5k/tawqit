@@ -26,7 +26,7 @@ def decode(path: str, *, filters: str | None = None) -> np.ndarray:
 
 
 def playable(path: str, out: str) -> None:
-    """Write a copy of the audio that a player can seek in exactly: lossless FLAC.
+    """Write a copy of the audio that a player can seek in exactly: lossless FLAC, mono.
 
     Many MP3 files carry no seek table, and a player then guesses a position from the
     nominal bitrate. Where the frames are a touch smaller than that bitrate implies, the
@@ -35,7 +35,7 @@ def playable(path: str, out: str) -> None:
     seeks in that time too.
     """
     done = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", path, "-vn", "-c:a", "flac", out],
+        ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", path, "-vn", "-ac", "1", "-c:a", "flac", out],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
     )  # fmt: skip
     if done.returncode != 0:

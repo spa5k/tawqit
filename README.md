@@ -61,7 +61,7 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
 
 On 238 passages from 8 reciters the model was not trained on, each given with no hints:
 
-- 99.84% of words found, none placed in the wrong passage.
+- 99.85% of words found, none placed in the wrong passage.
 - Ayah starts and ends, and word edges at a mid-ayah pause, within 20 ms of where the sound
   starts or stops for 86–94% of edges on clean audio (81–89% with 10 dB background noise).
   Truth here is read from the signal, on the 55 passages quiet enough to allow it.
@@ -76,6 +76,17 @@ On 238 passages from 8 reciters the model was not trained on, each given with no
 Six full recordings from QuranicAudio (two studio, two live taraweeh, two with an English
 translation read between ayahs) come out with every ayah in order; one word is missed in one of
 them.
+
+On 6,828 phone clips by about 1,290 learners who are not Arabic speakers (a public
+crowdsourced set, mostly one ayah of al-Fatiha or of a short surah per clip):
+
+- Of the clips a person judged to be the prompted ayah, the letter search alone puts 93–96% on
+  that ayah (ties counted), whether the reading was judged correct or not.
+- The engine reports words only when a clip has 25 letters or more: 90% of those with 40 or
+  more, 9 of the 13 with 25 to 39, and none of the shorter ones, which are most of the set.
+  It never placed one elsewhere.
+- Of 1,640 clips that should hold no Quran (an isti'adha, the adhan, the tashahhud, clips judged
+  unrelated), it reported words in 57, and the nine looked at do hold the ayahs it reported.
 
 Each number comes from a script under `experiments/`.
 
@@ -120,5 +131,6 @@ plays that. Anyone using the timings with the original files needs to check this
 | Mushaf typeface in the demo | KFGQPC HAFS Uthmanic Script 2.2, King Fahd Glorious Quran Printing Complex | free to use and copy unmodified, not for sale; see `demo/public/fonts/` |
 | Reference aligner in experiment 3 | [Quran-Lab/mfa-quran-hafs](https://huggingface.co/Quran-Lab/mfa-quran-hafs) with the Montreal Forced Aligner | Apache-2.0 |
 | Test audio | [EveryAyah](https://everyayah.com), [QuranicAudio](https://quranicaudio.com) | not redistributed here |
+| Learner clips in experiment 7 | [RetaSy/quranic_audio_dataset](https://huggingface.co/datasets/RetaSy/quranic_audio_dataset) (Salameh et al., [arXiv 2405.02675](https://arxiv.org/abs/2405.02675)) | none stated; not redistributed here |
 
 This repository has no licence of its own yet.

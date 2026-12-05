@@ -8,15 +8,16 @@ what they are.
 
 The model can mark a word's last letter well after the word has ended, so a cut in a silence
 may still separate a word from one of its letters. Each piece is therefore aligned together
-with a few seconds of its neighbours, and keeps only the words whose middle lies inside it.
+with a few seconds of its neighbours, and two neighbours hand over at a word they agree on.
 """
 
 from dataclasses import dataclass
 
+import edlib
 import numpy as np
 
-from .acoustic import FRAME_S, Acoustic
-from .align import Aligned, align, ragged
+from .acoustic import BLANK, FRAME_S, Acoustic
+from .align import Aligned, align, ragged, token_count
 from .audio import SAMPLE_RATE
 from .locate import Located, Location, Locator
 from .signal import sounding
@@ -26,12 +27,21 @@ from .timing import LEAD_S, snapped
 PIECE_S = 30.0
 MIN_PIECE_S = 8.0
 MIN_SCORE = 0.55  # below this share of matching letters a piece is not placed by its letters
-SURE_SCORE = 0.7  # a piece matching this well in one place only can start a new passage
+SURE_SCORE = 0.7  # matching this well in one place only is a sound match
+STRONG_SCORE = 0.8  # and this well is convincing without any neighbour agreeing
+FAIR_SCORE = 0.5  # a match this weak counts only if it is clearly better than any other place
+CLEAR_MARGIN = 0.1  # "clearly better": this far above the best match anywhere else
+ALONE_LETTERS = 25  # a piece shorter than this cannot start a passage by itself
+# Each formula in the model's letters, and how many letters may differ. Ayah 16:98 differs from
+# the isti'adha by five, so three keeps the two apart.
+FORMULAS = [("اعوذباللهمنالشيطنالرجيم", 3), ("صدقاللهالعظيم", 2)]
 AHEAD_LETTERS = 1500  # how far past the last piece the next one is looked for first
 BEHIND_LETTERS = 300  # and how far before its end, for a reciter who went back
 MARGIN_LETTERS = 100  # text offered to the alignment on each side of where a piece was located
 OVERLAP_S = 4.0  # each piece is aligned together with this much of its neighbours
 OTHER_COST = 3.0
+AGREE_FRAMES = 3  # two alignments agree on a word if they put its middle this close
+SILENT = -30.0  # log-probability given to every letter where a formula was hidden
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +69,7 @@ class Piece:
 class Transcript:
     words: list[TimedWord]
     pieces: list[Piece]
+    formulas: list[tuple[float, float]]  # where an isti'adha or closing formula was said
 
 
 def _cuts(wave: np.ndarray, letter_frames: np.ndarray) -> list[tuple[float, float]]:
@@ -85,20 +96,52 @@ def _cuts(wave: np.ndarray, letter_frames: np.ndarray) -> list[tuple[float, floa
     return list(zip(cuts, cuts[1:]))
 
 
+def _formulas(letters: str, frames: np.ndarray) -> list[tuple[int, int]]:
+    """Frame ranges holding a formula said around recitation that is not part of the Quran:
+    the isti'adha before it and "sadaqa Allahu al-azim" after it. Left in, each would be
+    explained with look-alike words from a nearby ayah."""
+    found = []
+    for formula, allowed in FORMULAS:
+        text, offset = letters, 0
+        while len(text) >= len(formula):
+            hit = edlib.align(formula, text, mode="HW", task="locations", k=allowed)
+            if hit["editDistance"] < 0:
+                break
+            a, b = hit["locations"][0]
+            found.append((int(frames[offset + a]), int(frames[offset + b])))
+            text, offset = text[b + 1 :], offset + b + 1
+    return found
+
+
 def _settle(letters: list[str], located: list[Located | None], locator: Locator) -> list[Location | None]:
     """Choose one location per piece.
 
     Recitation mostly carries on from where it was, so each piece is looked for first just
-    after the piece before it, and only taken to be somewhere else in the Quran if it fits
-    there, and nowhere else, clearly better. A lone match elsewhere is usually a stretch of
-    something that is not Quran which happens to resemble a verse.
+    after the piece before it. A piece starts a new passage only if it matches one place in
+    the whole Quran and does so convincingly: very well, or clearly better than anywhere
+    else, or in step with a neighbour that does the same. A weak lone match is usually a
+    stretch of something that is not Quran which happens to resemble a verse.
     """
     n = len(located)
     places: list[Location | None] = [None] * n
 
-    def sure(i: int) -> Location | None:
+    def fair(i: int) -> Location | None:
         loc = located[i]
-        return loc.locations[0] if loc is not None and len(loc.locations) == 1 and loc.score >= SURE_SCORE else None
+        if loc is None or len(loc.locations) != 1 or loc.score < FAIR_SCORE:
+            return None
+        clear = loc.runner_up is None or loc.score - loc.runner_up >= CLEAR_MARGIN
+        return loc.locations[0] if loc.score >= SURE_SCORE or clear else None
+
+    def alone(i: int) -> Location | None:
+        """Convincing with no help from its neighbours. A handful of letters can match
+        anything, so it must be long enough."""
+        loc = located[i]
+        if fair(i) is None or len(letters[i]) < ALONE_LETTERS:
+            return None
+        clear = loc.runner_up is None or loc.score - loc.runner_up >= CLEAR_MARGIN
+        return loc.locations[0] if loc.score >= STRONG_SCORE or (loc.score >= SURE_SCORE and clear) or (
+            clear and loc.score - (loc.runner_up or 0.0) >= 2 * CLEAR_MARGIN
+        ) else None  # fmt: skip
 
     def follows(a: Location, b: Location) -> bool:
         return a.letter_end - BEHIND_LETTERS <= b.letter_start <= a.letter_end + AHEAD_LETTERS
@@ -111,28 +154,75 @@ def _settle(letters: list[str], located: list[Located | None], locator: Locator)
             return None  # it fits somewhere else much better
         return local.locations[0]
 
-    # Start from the first two neighbouring pieces that agree with each other.
-    start = next((i for i in range(n - 1) if sure(i) and sure(i + 1) and follows(sure(i), sure(i + 1))), None)
-    if start is None:
-        start = next((i for i in range(n) if sure(i)), None)
-    if start is None:
-        return places
-    places[start] = sure(start)
-    anchor = places[start]
-    for i in range(start + 1, n):
-        found = near(i, anchor.letter_end - BEHIND_LETTERS, anchor.letter_end + AHEAD_LETTERS)
-        if found is None and sure(i) and i + 1 < n and sure(i + 1) and follows(sure(i), sure(i + 1)):
-            found = sure(i)  # the recitation moved to another passage
+    def opens(i: int) -> Location | None:
+        """The place this piece gives if it starts a new passage, or None."""
+        if alone(i):
+            return alone(i)
+        here = fair(i)
+        if here is None:
+            return None
+        after = fair(i + 1) if i + 1 < n else None
+        before = fair(i - 1) if i > 0 else None
+        if (after and follows(here, after)) or (before and follows(before, here)):
+            return here
+        return None
+
+    anchor: Location | None = None
+    for i in range(n):
+        found = near(i, anchor.letter_end - BEHIND_LETTERS, anchor.letter_end + AHEAD_LETTERS) if anchor else None
+        found = found or opens(i)
         if found is not None:
             places[i] = anchor = found
-    anchor = places[start]
-    for i in range(start - 1, -1, -1):
-        found = near(i, anchor.letter_start - AHEAD_LETTERS, anchor.letter_start + BEHIND_LETTERS)
-        if found is None and sure(i) and i > 0 and sure(i - 1) and follows(sure(i - 1), sure(i)):
-            found = sure(i)
-        if found is not None:
-            places[i] = anchor = found
+    # Pieces before the first placed one of each passage: look just ahead of it.
+    anchor = None
+    for i in range(n - 1, -1, -1):
+        if places[i] is not None:
+            anchor = places[i]
+        elif anchor is not None:
+            found = near(i, anchor.letter_start - AHEAD_LETTERS, anchor.letter_start + BEHIND_LETTERS)
+            if found is not None:
+                places[i] = anchor = found
+            else:
+                anchor = None  # the run back from this passage has ended
     return places
+
+
+def _middles(al: Aligned) -> np.ndarray:
+    """A frame inside each word. Its first letter can be marked too early and its last too
+    late, so neither edge is a safe guide to where the word is."""
+    return (al.second + al.penult) // 2
+
+
+def _handover(first: Aligned, second: Aligned, cut: int, reach: int) -> tuple[int, int, bool]:
+    """Where a piece hands over to the next: how many words the first keeps, the index of
+    the first word the second keeps, and whether the two agreed on where.
+
+    Both were aligned across the cut between them. Where they agree on a word, the same
+    word at the same moment, the first keeps everything up to it and the second everything
+    after, so however differently the two read the rest, no word is lost between them or
+    given twice. If they agree nowhere near the cut, each keeps the words whose middle is
+    on its side of it.
+    """
+    mid1, mid2 = _middles(first), _middles(second)
+    best = None
+    for i in np.flatnonzero(np.abs(mid1 - cut) <= reach):
+        same = np.flatnonzero((second.words == first.words[i]) & (np.abs(mid2 - mid1[i]) <= AGREE_FRAMES))
+        if same.size and (best is None or abs(mid1[i] - cut) < abs(mid1[best[0]] - cut)):
+            best = (int(i), int(same[np.abs(mid2[same] - mid1[i]).argmin()]))
+    if best is not None:
+        return best[0] + 1, best[1] + 1, True
+    stop, start = int((mid1 < cut).sum()), int((mid2 < cut).sum())
+    if 0 < stop and start < second.words.shape[0]:
+        # Both can still claim the word at their shared edge.
+        if second.words[start] == first.words[stop - 1] and mid2[start] - mid1[stop - 1] < 25:
+            start += 1
+    return stop, start, False
+
+
+def _goes_back_past_its_start(al: Aligned) -> bool:
+    """Whether the words go back to before the first word that was read."""
+    read = al.words[al.words != FILLER]
+    return read.size > 1 and bool((np.minimum.accumulate(read)[:-1] > read[1:]).any())
 
 
 def letter_times(letters: str, frames: np.ndarray, start: float, end: float) -> tuple[float, ...]:
@@ -179,6 +269,14 @@ def _drop_strays(al: Aligned, corpus: Corpus) -> Aligned:
 def transcribe(wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Locator) -> Transcript:
     log_probs = acoustic.log_probs_windowed(wave)
     greedy = acoustic.greedy(log_probs)
+    spoken = _formulas(greedy.letters, greedy.frames)
+    if spoken:
+        # Hide them from everything that follows, as if the reciter had been silent there.
+        log_probs = log_probs.copy()
+        for a, b in spoken:
+            log_probs[max(a - 2, 0) : b + 3] = SILENT
+            log_probs[max(a - 2, 0) : b + 3, BLANK] = 0.0
+        greedy = acoustic.greedy(log_probs)
     spans = _cuts(wave, greedy.frames)
     letters = []
     for start, end in spans:
@@ -187,7 +285,7 @@ def transcribe(wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Lo
     located = [locator.locate(text) for text in letters]
     places = _settle(letters, located, locator)
 
-    parts: list[Aligned] = []
+    aligned: list[tuple[int, Aligned, int, int]] = []  # piece, its words in recording frames, its own frames
     found_words = [0] * len(spans)
     overlap = int(OVERLAP_S / FRAME_S)
     for k, ((start, end), place) in enumerate(zip(spans, places)):
@@ -213,31 +311,57 @@ def transcribe(wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Lo
             a -= 1
         while b + 1 < len(corpus.letters) and corpus.letter_word[b + 1] == corpus.letter_word[b]:
             b += 1
+        if place is None and token_count(corpus, a, b) > f1 - f0:
+            # Its neighbours leave more text open than this much sound could hold. Offered
+            # that much, speech that is not Quran finds look-alike words somewhere in it:
+            # the end of a basmala was read as two words of the ayah that followed.
+            continue
         part = align(log_probs[f0:f1], corpus, a, b, free_ends=True, other_cost=OTHER_COST)
         if part is None:
             continue
-        # A word belongs to the piece its middle falls in. Its first letter can be marked too
-        # early and its last too late, so neither edge is a safe guide.
-        middle = (part.second + part.penult) // 2 + f0
-        mine = (middle >= own0) & (middle < own1)
-        if parts and mine.any():
-            # Two neighbours can both claim the word at their shared edge.
-            i = int(np.flatnonzero(mine)[0])
-            previous = (parts[-1].second[-1] + parts[-1].penult[-1]) // 2
-            if part.words[i] == parts[-1].words[-1] and middle[i] - previous < 25:
-                mine[i] = False
-        if mine.any():
-            restart = part.restart[mine]
+        if (k == 0 or found_words[k - 1] == 0) and _goes_back_past_its_start(part):
+            # Nothing was recited before this piece, so there was nothing there to go back
+            # to. Two ayahs that open alike do this: the opening is read as the later one,
+            # then a jump back joins the earlier one, which is the one being recited. If the
+            # same sound can be read straight through with no word lost, it is.
+            straight = align(
+                log_probs[f0:f1], corpus, a, b, free_ends=True, other_cost=OTHER_COST, from_the_start=True
+            )
+            if straight is not None and straight.words.shape[0] >= part.words.shape[0]:
+                part = straight
+        part = Aligned(
+            part.words, part.first + f0, part.last + f0, part.second + f0, part.penult + f0, part.whole,
+            part.restart, part.confidence, ragged([frames + f0 for frames in part.letters]), part.score,
+        )  # fmt: skip
+        middle = _middles(part)
+        found_words[k] = int(((middle >= own0) & (middle < own1)).sum())
+        aligned.append((k, part, own0, own1))
+
+    # Each piece was aligned with a few seconds of its neighbours; settle who keeps which words.
+    keep = []
+    for k, part, own0, own1 in aligned:
+        middle = _middles(part)
+        keep.append([int((middle < own0).sum()), int((middle < own1).sum()), False])
+    for i in range(len(aligned) - 1):
+        (k, first, _, cut), (after, second, _, _) = aligned[i], aligned[i + 1]
+        if after == k + 1:
+            keep[i][1], keep[i + 1][0], keep[i + 1][2] = _handover(first, second, cut, overlap)
+    parts: list[Aligned] = []
+    for (k, part, _, _), (lo, hi, agreed) in zip(aligned, keep):
+        found_words[k] = max(hi - lo, 0)
+        if hi <= lo:
+            continue
+        restart = part.restart[lo:hi].copy()
+        if not agreed:
             restart[0] = False  # a jump made inside the neighbour's stretch is not this piece's
-            found_words[k] = int(mine.sum())
-            parts.append(Aligned(
-                part.words[mine], part.first[mine] + f0, part.last[mine] + f0, part.second[mine] + f0,
-                part.penult[mine] + f0, part.whole[mine], restart, part.confidence[mine],
-                ragged([frames + f0 for frames in part.letters[mine]]), part.score,
-            ))  # fmt: skip
+        parts.append(Aligned(
+            part.words[lo:hi], part.first[lo:hi], part.last[lo:hi], part.second[lo:hi], part.penult[lo:hi],
+            part.whole[lo:hi], restart, part.confidence[lo:hi], part.letters[lo:hi], part.score,
+        ))  # fmt: skip
+    said = [(a * FRAME_S, (b + 1) * FRAME_S) for a, b in spoken]
     pieces = [Piece(s, e, loc, place, n) for (s, e), loc, place, n in zip(spans, located, places, found_words)]
     if not parts:
-        return Transcript([], pieces)
+        return Transcript([], pieces, said)
     whole = Aligned(*(np.concatenate([getattr(p, name) for p in parts]) for name in (
         "words", "first", "last", "second", "penult", "whole", "restart", "confidence", "letters",
     )), score=float(np.mean([p.score for p in parts])))  # fmt: skip
@@ -259,4 +383,4 @@ def transcribe(wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Lo
             letter_times(cw.letters, whole.letters[i], float(starts[i]), float(ends[i])),
         ))  # fmt: skip
         previous = int(w)
-    return Transcript(words, pieces)
+    return Transcript(words, pieces, said)

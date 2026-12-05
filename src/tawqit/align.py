@@ -39,7 +39,7 @@ class Aligned:
 def viterbi(
     log_probs: np.ndarray, tokens: np.ndarray, word_first: np.ndarray, word_last: np.ndarray,
     *, back_words: int = BACK_WORDS, jump_cost: float = JUMP_COST, free_ends: bool = False,
-    other_cost: float | None = None,
+    other_cost: float | None = None, from_the_start: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, float]:  # fmt: skip
     """Best CTC path through `tokens`, as the state occupied at each frame.
 
@@ -50,6 +50,11 @@ def viterbi(
     word, for when the text given is wider than what was recited. With `other_cost`, speech
     that is not in the text (an isti'adha, a takbir, a slip) can sit between two words, at
     that many log-probability units per frame.
+
+    `from_the_start` says nothing was recited before these frames. A reciter can go back
+    only to words already read, so the path may then not jump to before the word it began
+    with. Without this, an opening shared by two ayahs can be read as the later ayah,
+    followed by a jump back into the earlier one.
     """
     frames, n = log_probs.shape[0], tokens.shape[0]
     states = 2 * n + 1
@@ -88,6 +93,13 @@ def viterbi(
         score[after_word] = emit[0, after_word]
     back = np.zeros((frames, states), dtype=np.int8)
     jump_from = np.zeros((frames, n_words), dtype=np.int32) if width else None
+    # The word each state's best path began with, carried along as the paths grow.
+    began = None
+    if from_the_start and width:
+        began = np.zeros(states, dtype=np.int64)
+        began[enter] = rows
+        began[after_word] = rows + 1
+    jump_source = np.zeros(states, dtype=np.int64)
     cand = np.full((6, states), _NEG)
     every = np.arange(states)
     for t in range(1, frames):
@@ -100,13 +112,20 @@ def viterbi(
             leaving = score[exits]
             via = leaving.argmax(axis=1)
             best = np.concatenate([leaving[rows, via], np.full(width - 1, _NEG)])
-            ahead = sliding_window_view(best, width).argmax(axis=1)  # which later word to come back from
+            later = sliding_window_view(best, width)  # for each word, the words a jump to it can come from
+            if began is not None:
+                first = np.concatenate([began[exits[rows, via]], np.zeros(width - 1, dtype=np.int64)])
+                later = np.where(sliding_window_view(first, width) <= rows[:, None], later, _NEG)
+            ahead = later.argmax(axis=1)  # which later word to come back from
             source = rows + ahead
-            cand[_JUMP, enter] = best[source] - jump_cost
+            cand[_JUMP, enter] = later[rows, ahead] - jump_cost
             jump_from[t] = exits[source, via[source]]
         choice = cand.argmax(axis=0)
         back[t] = choice
         score = cand[choice, every] + emit[t]
+        if began is not None:
+            jump_source[enter] = jump_from[t]
+            began = began[np.where(choice == _JUMP, jump_source, np.maximum(every - choice, 0))]
 
     finals = np.concatenate([2 * word_last + 1, after_word]) if free_ends else np.array([states - 2, states - 1])
     state = int(finals[score[finals].argmax()])
@@ -155,21 +174,30 @@ def _tokens(corpus: Corpus, letter_start: int, letter_end: int):
     return np.array(tokens), np.array(token_word), np.array(word_first), np.array(word_last), owners[starts]
 
 
+def token_count(corpus: Corpus, letter_start: int, letter_end: int) -> int:
+    """How many model tokens the inclusive span of `corpus.letters` is: its letters and the
+    separators between its words."""
+    return int(_tokens(corpus, letter_start, letter_end)[0].shape[0])
+
+
 def align(
     log_probs: np.ndarray, corpus: Corpus, letter_start: int, letter_end: int,
     *, back_words: int = BACK_WORDS, jump_cost: float = JUMP_COST, free_ends: bool = False,
-    other_cost: float | None = None,
+    other_cost: float | None = None, from_the_start: bool = False,
 ) -> Aligned | None:  # fmt: skip
     """Align the inclusive span of `corpus.letters` to the scores; edge words may be partial.
 
-    See `viterbi` for `free_ends` and `other_cost`.
+    See `viterbi` for `free_ends`, `other_cost` and `from_the_start`.
     """
     tokens, token_word_arr, word_first, word_last, word_owner = _tokens(corpus, letter_start, letter_end)
-    if log_probs.shape[0] < 2 or tokens.shape[0] > log_probs.shape[0]:
+    # Text that must all be read needs a frame for each letter. Text that may be entered and
+    # left anywhere does not: a clip of a few seconds is offered far more text than it holds.
+    if log_probs.shape[0] < 2 or (not free_ends and tokens.shape[0] > log_probs.shape[0]):
         return None
     path, jumped, total = viterbi(
         log_probs, tokens, word_first, word_last,
         back_words=back_words, jump_cost=jump_cost, free_ends=free_ends, other_cost=other_cost,
+        from_the_start=from_the_start,
     )  # fmt: skip
 
     on_letter = np.flatnonzero(path % 2 == 1)

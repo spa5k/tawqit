@@ -73,7 +73,15 @@ export type Recording = {
   words: Word[];
 };
 
-export type Summary = { name: string; seconds: number; made: string; words: number; first: string; last: string };
+export type Summary = {
+  name: string;
+  title: string | null;
+  seconds: number;
+  made: string;
+  words: number;
+  first: string;
+  last: string;
+};
 
 async function get<T>(url: string): Promise<T> {
   const response = await fetch(url, { cache: "no-store" });

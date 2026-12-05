@@ -90,7 +90,7 @@ export function App() {
             <For each={recordings()} keyed={(r) => r.name}>
               {(r) => (
                 <option value={r().name} selected={r().name === name()}>
-                  {r().name} — {r().first} to {r().last}, {clock(r().seconds)}
+                  {r().title ?? r().name} — {r().words ? `${r().first} to ${r().last}` : "no Quran found"}, {clock(r().seconds)}
                 </option>
               )}
             </For>
