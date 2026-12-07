@@ -137,8 +137,14 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
 
 ## How it works
 
-1. **Listen.** A 19 MB letter-recognition model (quran-asr-tiny) scores the audio in overlapping
-   8-second windows.
+1. **Listen.** A 19 MB letter-recognition model (quran-asr-tiny) scores the audio a breath at a
+   time. It was trained on single ayahs, and given sound that stops mid-phrase it drops or
+   holds back the letters at the cut, so the recording is cut in the middle of its rests into
+   breaths of up to 8 seconds, each scored by itself. A breath longer than that is scored in
+   overlapping windows. Short breaths are scored in such windows as well, and where the
+   windows heard under half the letters a breath gave alone, the windows are believed: that
+   is how a translation read between ayahs, which the model writes as letters too, is kept
+   out.
 2. **Locate.** The recognised letters are searched for in the whole Quran, about 325,000 letters,
    by edit distance. The recording is cut at silences and each piece placed; neighbours settle
    pieces that match several places or none. A clip too short to have neighbours is placed
@@ -147,26 +153,29 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
    word and to jump back to an earlier word.
 4. **Time.** Word edges next to a pause are moved to the edges of the silence. Other word starts
    are taken from the model's letter marks, corrected for how late it marks each kind of sound.
+   The end of a word before a long pause is often marked late, in the pause or as the next
+   word begins; such letters are recognised by being marked where nothing sounds, and are
+   not held against the word.
 
 ## Measured so far
 
 On 238 passages from 8 reciters the model was not trained on, each given with no hints:
 
-- 99.85% of words found, none placed in the wrong passage.
+- 99.89% of words found (10,947 of 10,959), none placed in the wrong passage.
 - Ayah starts and ends, and word edges at a mid-ayah pause, within 20 ms of where the sound
-  starts or stops for 86–94% of edges on clean audio (81–89% with 10 dB background noise).
+  starts or stops for 86–94% of edges on clean audio (80–89% with 10 dB background noise).
   Truth here is read from the signal, on the 55 passages quiet enough to allow it.
 - Words spoken with no pause before them: about 20 ms median error with the engine alone and
   8 ms with the finer timing (50% and 80% within 20 ms), checked only on words that begin with
   a hissing sound.
 - Letters inside a word, checked the same way: 16 ms median alone, 7 ms with the finer timing.
-- Clips of 10 seconds or more are placed correctly 97–98% of the time and wrongly 0.3%; clips of
+- Clips of 10 seconds or more are placed correctly 97–98% of the time and wrongly 0.3–0.6%; clips of
   3 to 5 seconds are often ambiguous, and the ambiguity is reported.
-- 76–93 times faster than real time on four CPU threads.
+- About 120 times faster than real time on four CPU threads (six recordings of 5 to 26
+  minutes on a laptop).
 
 Six full recordings from QuranicAudio (two studio, two live taraweeh, two with an English
-translation read between ayahs) come out with every ayah in order; one word is missed in one of
-them.
+translation read between ayahs) come out with every ayah in order and every word found.
 
 On 6,828 phone clips by about 1,290 learners who are not Arabic speakers (a public
 crowdsourced set, mostly one ayah of al-Fatiha or of a short surah per clip):
@@ -198,13 +207,28 @@ Each number comes from a script under `experiments/`.
   words. The phone-level aligner gives nearly all of it to the second word; the engine's own
   boundary falls late in it, at 88% of the way through at the median. The boundary is put in
   its middle for the reason given above, not because anything measured says so.
-- **A better acoustic model.** quran-asr-small, the 36 MB sibling of the model used here (MIT,
-  same alphabet), was tried as it is. On two phone recordings by an ordinary reciter the
-  unsure words fall from 24% and 34% to 9% and 18%, and a taraweeh recording that gave
-  nothing gives 38 words, some of them wrong. On the 238 studio passages it finds the same
-  10,943 words, but ayah ends land within 20 ms of the truth for 69% instead of 94%: the
-  timing step is tuned to where the smaller model marks its letters. It is not adopted until
-  that is retuned. `TAWQIT_MODEL=<folder>` runs experiments 2 and 7 with another model.
+- **Which acoustic model.** quran-asr-small, the 36 MB sibling of the model used here (MIT,
+  same alphabet), runs with `--model data/vendor/quran-asr-small` and has its own table of
+  letter delays. It hears ordinary voices better and echoing rooms worse, and it is not the
+  default until that is decided:
+  - Learner clips judged to be the prompt: the prompted words reported for 60% with no hint
+    (52% with the smaller model) and 85% told the surah (79%). Two phone recordings by an
+    ordinary reciter: 12% of words it is unsure of, against 27%.
+  - The 238 studio passages: word and ayah edges the same or slightly better (word starts
+    with no pause within 20 ms for 50% against 48%), 10,937 words found against 10,947, and
+    unsure of 2.2% of the right words against 1.1%. With background noise, ayah ends within
+    20 ms for 76% against 80%.
+  - Recordings with echo and no clear rests (a mosque, some studio reverbs) are where it
+    loses: unsure of 7% of words in one Makkah taraweeh surah against 1%. Without rests the
+    recording is scored in overlapping windows, and this model drops letters at their cuts.
+    A taraweeh clip from a phone that gives nothing with the smaller model gives 74 words,
+    two in five of them unsure, and nobody has checked them.
+  - It reports words in 97 of the 1,640 learner clips that should hold no Quran, against 60.
+    Going by the letters heard, nearly all the extra ones are people reciting al-Fatiha or
+    al-Ikhlas in answer to another prompt, which it hears where the smaller model did not.
+    Nobody has listened to them to make sure.
+
+  `TAWQIT_MODEL=<folder>` runs experiments 2, 3 and 7 with another model.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
 
@@ -230,7 +254,7 @@ plays that. Anyone using the timings with the original files needs to check this
 
 | What | From | Licence |
 |---|---|---|
-| Acoustic model | [Abdou/quran-asr-tiny](https://huggingface.co/Abdou/quran-asr-tiny) | MIT |
+| Acoustic model | [Abdou/quran-asr-tiny](https://huggingface.co/Abdou/quran-asr-tiny); its larger sibling [quran-asr-small](https://huggingface.co/Abdou/quran-asr-small) is fetched too | MIT |
 | Quran text | [fawazahmed0/quran-api](https://github.com/fawazahmed0/quran-api), `ara-quranuthmanihaf` | Unlicense |
 | Tajweed rules | [cpfair/quran-tajweed](https://github.com/cpfair/quran-tajweed) | CC BY 4.0 |
 | Text the tajweed rules index | [Tanzil](https://tanzil.net) Uthmani text | CC BY 3.0, no changes allowed |

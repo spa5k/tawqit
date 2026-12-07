@@ -4,8 +4,6 @@ The acoustic model marks each letter with a short spike somewhere inside the sou
 nothing about where the sound begins or ends, so the edges of a word are worked out here.
 """
 
-from collections.abc import Callable
-
 import numpy as np
 
 from .acoustic import FRAME_S
@@ -27,24 +25,10 @@ def first_sound(letters: str) -> str:
     return letters[:1]
 
 
-# How long after a word's first sound begins the model marks its first letter, in seconds,
-# by that sound. Measured against a phone-level aligner (experiment 3) on four reciters and
-# checked on four others; the last six rest on under 60 words each. Hissing and voiceless
-# sounds are marked late; nasals, r and q are marked as they begin.
-LEAD_S = {
-    "ء": -0.006, "ا": -0.003, "ب": 0.040, "ت": 0.051, "ج": 0.011, "ح": 0.037, "خ": 0.056, "د": 0.016,
-    "ذ": 0.022, "ر": -0.010, "س": 0.062, "ش": 0.070, "ص": 0.036, "ع": 0.010, "ف": 0.050, "ق": -0.016,
-    "ك": 0.056, "ل": 0.009, "م": -0.006, "ن": -0.010, "ه": 0.013, "و": 0.004, "ي": 0.040,
-    "ث": 0.041, "ز": 0.029, "ض": 0.0, "ط": 0.029, "ظ": 0.020, "غ": 0.009,
-}  # fmt: skip
-
-
-def leads(corpus: Corpus, words: np.ndarray) -> np.ndarray:
-    """Seconds by which each word's first-letter mark trails the start of its first sound."""
-    return np.array([0.0 if w == FILLER else LEAD_S.get(first_sound(corpus.words[int(w)].letters), 0.0) for w in words])
-
-
-Method = Callable[[np.ndarray, Aligned, Corpus], tuple[np.ndarray, np.ndarray]]
+def leads(corpus: Corpus, words: np.ndarray, lead_s: dict[str, float]) -> np.ndarray:
+    """Seconds by which each word's first-letter mark trails the start of its first sound;
+    `lead_s` is the acoustic model's delay for each sound (acoustic.LEAD_S)."""
+    return np.array([0.0 if w == FILLER else lead_s.get(first_sound(corpus.words[int(w)].letters), 0.0) for w in words])
 
 
 def spikes(wave: np.ndarray, aligned: Aligned, corpus: Corpus | None = None) -> tuple[np.ndarray, np.ndarray]:
@@ -52,36 +36,80 @@ def spikes(wave: np.ndarray, aligned: Aligned, corpus: Corpus | None = None) -> 
     return aligned.first * FRAME_S, (aligned.last + 1) * FRAME_S
 
 
+def pauses(
+    wave: np.ndarray, *, min_gap_s: float = 0.15, min_run_s: float = 0.06, **detector
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """When each silence begins and when it ends, counting the stretch before the first sound
+    and the one after the last. None if nothing sounds at all."""
+    runs = sounding(wave, min_gap_s=min_gap_s, min_run_s=min_run_s, **detector)
+    if not runs:
+        return None
+    return np.array([0.0] + [b for _, b in runs]), np.array([a for a, _ in runs] + [wave.shape[0] / SAMPLE_RATE])
+
+
+def late(
+    aligned: Aligned, quiet: tuple[np.ndarray, np.ndarray], *, slack_s: float = 0.06, room_s: float = 0.15
+) -> tuple[np.ndarray, np.ndarray]:
+    """How many of each word's last letters the model marked late, after the word was over,
+    and when the silence they were marked in began (infinity for a word with none).
+
+    A model can hold back the end of a word that a long pause follows. The "oon" that ends
+    an ayah, drawn out, is often marked in the middle of the pause, or only as the next
+    ayah begins, or as the recording ends; the larger model does it at one ayah end in four.
+    Nothing is said while nothing sounds. So a word's last letter is late if it is marked
+    inside a silence, or so soon before the next word (or the end) that there was no time
+    after the silence to say it: less than `room_s`. Every letter of the word marked since
+    that silence began is late with it. With time after it, a silence inside a word is a
+    stop held closed, as in "shi'tum", and its letters are where they are marked.
+    """
+    quiet_from, quiet_to = quiet
+    then = np.concatenate([aligned.first[1:] * FRAME_S, quiet_to[-1:]])  # when the next word is first marked
+    count = np.zeros(aligned.first.shape[0], dtype=np.int64)
+    since = np.full(aligned.first.shape[0], np.inf)
+    for i, frames in enumerate(aligned.letters):
+        marks = frames * FRAME_S
+        k = int(np.searchsorted(quiet_from + slack_s, marks[-1], side="right")) - 1  # the last silence begun by then
+        if k > 0 and (marks[-1] + FRAME_S <= quiet_to[k] or then[i] - quiet_to[k] < room_s):
+            behind = int((marks >= quiet_from[k] + slack_s).sum())
+            if behind < marks.size:  # a word marked whole after a silence is simply there
+                count[i], since[i] = behind, quiet_from[k]
+    return count, since
+
+
 def snapped(
     wave: np.ndarray, aligned: Aligned, corpus: Corpus | None = None,
-    *, min_gap_s: float = 0.15, slack_s: float = 0.06, min_run_s: float = 0.06, **detector,
+    *, lead_s: dict[str, float] | None = None, quiet: tuple[np.ndarray, np.ndarray] | None = None,
+    min_gap_s: float = 0.15, slack_s: float = 0.06, min_run_s: float = 0.06, room_s: float = 0.15, **detector,
 ) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
     """Word edges moved to the edges of the silences around them.
 
     Between two words spoken without a break, the first ends where the second starts: at
     the second's first letter, moved earlier by the usual delay of that letter's mark when
-    `corpus` is given. Where there is silence between them, the first word ends as the
-    silence begins and the second starts as it ends, and anything between two silences
-    there (a breath) belongs to neither word.
+    `corpus` and the model's delays `lead_s` are given. Where there is silence between
+    them, the first word ends as the silence begins and the second starts as it ends, and
+    anything between two silences there (a breath) belongs to neither word.
 
     The model sometimes marks a word's last letter late, at the far end of the pause that
     follows it, or the next word's first letter early. So a silence counts as lying between
     two words if it comes after the first word's next-to-last letter and before the second
-    word's second letter.
+    word's second letter, or, where its last letters were marked late (see `late`), if it
+    is the silence they were marked in or a later one.
+
+    `quiet` is the silences, for a caller that has found them already (`pauses`).
     """
     n = aligned.first.shape[0]
     starts = aligned.first * FRAME_S
-    if corpus is not None and n > 1:
+    if corpus is not None and lead_s and n > 1:
         # Never earlier than the frame in which the word before was still being marked.
-        starts[1:] = np.maximum(starts[1:] - leads(corpus, aligned.words[1:]), aligned.last[:-1] * FRAME_S)
+        starts[1:] = np.maximum(starts[1:] - leads(corpus, aligned.words[1:], lead_s), aligned.last[:-1] * FRAME_S)
     ends = np.concatenate([starts[1:], [(aligned.last[-1] + 1) * FRAME_S]])
-    runs = sounding(wave, min_gap_s=min_gap_s, min_run_s=min_run_s, **detector)
-    if not runs:
+    quiet = quiet or pauses(wave, min_gap_s=min_gap_s, min_run_s=min_run_s, **detector)
+    if quiet is None:
         return starts, ends
-    total = wave.shape[0] / SAMPLE_RATE
-    quiet_from = np.array([0.0] + [b for _, b in runs])
-    quiet_to = np.array([a for a, _ in runs] + [total])
-    after = aligned.penult * FRAME_S - slack_s  # a silence ending the word starts no earlier
+    quiet_from, quiet_to = quiet
+    # A silence ending the word starts no earlier than this: after its next-to-last letter,
+    # or with the silence its last letters were marked in, if they were marked late.
+    after = np.minimum(aligned.penult * FRAME_S - slack_s, late(aligned, quiet, slack_s=slack_s, room_s=room_s)[1])
     before = (aligned.second + 1) * FRAME_S + slack_s  # a silence opening the word ends no later
     single = aligned.second == aligned.first
     before = np.where(single, (aligned.first + 1) * FRAME_S + slack_s, before)
@@ -104,11 +132,3 @@ def snapped(
     if closing.any():
         ends[-1] = quiet_from[closing].min()
     return starts, np.maximum(ends, starts + 0.01)
-
-
-def plain(wave: np.ndarray, aligned: Aligned, corpus: Corpus | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """Snapped to silences, but without the per-sound delay: kept for comparison."""
-    return snapped(wave, aligned, None)
-
-
-METHODS: dict[str, Method] = {"spikes": spikes, "snapped, no delay table": plain, "snapped": snapped}

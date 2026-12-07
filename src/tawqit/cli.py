@@ -131,6 +131,7 @@ def write(
         "play": str(play),  # the same audio, in a form a player can seek in exactly
         "seconds": round(seconds, 2),
         "took": round(took, 2),
+        "model": acoustic.name,
         "made": time.strftime("%Y-%m-%d %H:%M:%S"),
         "hint": hint,
         "pieces": [

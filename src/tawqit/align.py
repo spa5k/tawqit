@@ -5,7 +5,7 @@ through the text may jump from the end of any word back to the start of an earli
 the result lists words in the order they were spoken, repeats included.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -33,7 +33,30 @@ class Aligned:
     restart: np.ndarray  # True where the reciter went back to this word
     confidence: np.ndarray  # typical probability the model gave the word's letters, 0 to 1
     letters: np.ndarray  # for each word, the frame at which each of its letters is first marked
+    sure: np.ndarray  # for each word, the log-probability the model gave each of its letters
     score: float  # mean log-probability per frame along the best path
+
+    def take(self, keep: np.ndarray | slice) -> "Aligned":
+        """The words a mask or a slice picks out."""
+        return Aligned(*(getattr(self, name)[keep] for name in _PER_WORD), score=self.score)
+
+    def shifted(self, frames: int) -> "Aligned":
+        """The same words on a clock that began `frames` earlier."""
+        return replace(
+            self, first=self.first + frames, last=self.last + frames, second=self.second + frames,
+            penult=self.penult + frames, letters=ragged([marks + frames for marks in self.letters]),
+        )  # fmt: skip
+
+    @staticmethod
+    def joined(parts: list["Aligned"]) -> "Aligned":
+        """Several stretches end to end, as one."""
+        return Aligned(
+            *(np.concatenate([getattr(part, name) for part in parts]) for name in _PER_WORD),
+            score=float(np.mean([part.score for part in parts])),
+        )
+
+
+_PER_WORD = ("words", "first", "last", "second", "penult", "whole", "restart", "confidence", "letters", "sure")
 
 
 def viterbi(
@@ -211,10 +234,12 @@ def align(
     new = np.concatenate([[True], (spoken[1:] != spoken[:-1]) | jumped[on_letter[1:]]])
     begin = np.flatnonzero(new)
     finish = np.concatenate([begin[1:] - 1, [on_letter.size - 1]])
-    second, penult, letter_frames = [], [], []
+    second, penult, letter_frames, letter_sure = [], [], [], []
     for a, b in zip(begin, finish):
         changes = a + 1 + np.flatnonzero(token[a + 1 : b + 1] != token[a:b])  # where each later letter starts
-        letter_frames.append(on_letter[np.concatenate([[a], changes])])
+        opens = np.concatenate([[a], changes])
+        letter_frames.append(on_letter[opens])
+        letter_sure.append(np.add.reduceat(letter_scores[a : b + 1], opens - a) / np.diff(np.concatenate([opens, [b + 1]])))
         second.append(on_letter[changes[0]] if changes.size else on_letter[a])
         penult.append(on_letter[changes[-1] - 1] if changes.size else on_letter[b])
     local = spoken[begin]
@@ -234,5 +259,6 @@ def align(
         restart=jumped[on_letter[begin]],
         confidence=np.exp(np.add.reduceat(letter_scores, begin) / (finish - begin + 1)),
         letters=ragged(letter_frames),
+        sure=ragged(letter_sure),
         score=total / log_probs.shape[0],
     )

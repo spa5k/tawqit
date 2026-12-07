@@ -11,18 +11,18 @@ may still separate a word from one of its letters. Each piece is therefore align
 with a few seconds of its neighbours, and two neighbours hand over at a word they agree on.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import edlib
 import numpy as np
 
-from .acoustic import BLANK, FRAME_S, Acoustic
-from .align import Aligned, align, ragged, token_count
+from .acoustic import BLANK, FRAME_S, SILENT, Acoustic
+from .align import Aligned, align, token_count
 from .audio import SAMPLE_RATE
 from .locate import Located, Location, Locator
 from .signal import sounding
 from .text import FILLER, Corpus
-from .timing import LEAD_S, snapped
+from .timing import late, pauses, snapped
 
 PIECE_S = 30.0
 MIN_PIECE_S = 8.0
@@ -51,7 +51,6 @@ TIED_SCORE = 0.8  # a piece matching several places this well is reported as one
 END_CONFIDENCE = 0.2
 END_SPARE_FRAMES = 2
 AGREE_FRAMES = 3  # two alignments agree on a word if they put its middle this close
-SILENT = -30.0  # log-probability given to every letter where a formula was hidden
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,18 +245,26 @@ def _goes_back_past_its_start(al: Aligned) -> bool:
     return read.size > 1 and bool((np.minimum.accumulate(read)[:-1] > read[1:]).any())
 
 
-def letter_times(letters: str, frames: np.ndarray, start: float, end: float) -> tuple[float, ...]:
+def letter_times(
+    letters: str, frames: np.ndarray, start: float, end: float, lead_s: dict[str, float], behind: int = 0
+) -> tuple[float, ...]:
     """When each letter of a word begins, from the frames at which the model marked them.
 
     The model marks a letter a little after its sound begins, by an amount that depends on
-    the sound; that usual delay is taken off. The first letter begins with the word and no
-    letter begins before the one ahead of it or after the word ends.
+    the sound; that usual delay (`lead_s`, the model's own) is taken off. The first letter
+    begins with the word and no letter begins before the one ahead of it or after the word
+    ends.
+
+    The last `behind` letters were marked late (timing.late), so nothing says when they
+    were said: they share out evenly what is left of the word after the letter before them.
     """
     if len(frames) != len(letters):
         return ()
+    in_time = len(letters) - behind
     times = [start]
-    for letter, frame in zip(letters[1:], frames[1:]):
-        times.append(min(max(frame * FRAME_S - LEAD_S.get(letter, 0.0), times[-1]), end))
+    for letter, frame in zip(letters[1:in_time], frames[1:in_time]):
+        times.append(min(max(frame * FRAME_S - lead_s.get(letter, 0.0), times[-1]), end))
+    times.extend(times[-1] + (end - times[-1]) * k / (behind + 1) for k in range(1, behind + 1))
     return tuple(times)
 
 
@@ -278,7 +285,7 @@ def _drop_strays(al: Aligned, corpus: Corpus) -> Aligned:
     joined = np.zeros(n, dtype=bool)
     joined[1:] |= step
     joined[:-1] |= step
-    return al if joined.all() else _kept(al, joined)
+    return al if joined.all() else al.take(joined)
 
 
 def _drop_faint_ends(al: Aligned) -> Aligned:
@@ -302,14 +309,7 @@ def _drop_faint_ends(al: Aligned) -> Aligned:
     while hi > lo and invented(hi):
         keep[hi] = False
         hi -= 1
-    return al if keep.all() else _kept(al, keep)
-
-
-def _kept(al: Aligned, keep: np.ndarray) -> Aligned:
-    return Aligned(
-        al.words[keep], al.first[keep], al.last[keep], al.second[keep], al.penult[keep], al.whole[keep],
-        al.restart[keep], al.confidence[keep], al.letters[keep], al.score,
-    )  # fmt: skip
+    return al if keep.all() else al.take(keep)
 
 
 def transcribe(
@@ -403,10 +403,7 @@ def transcribe(
             )
             if straight is not None:
                 part = straight
-        part = Aligned(
-            part.words, part.first + f0, part.last + f0, part.second + f0, part.penult + f0, part.whole,
-            part.restart, part.confidence, ragged([frames + f0 for frames in part.letters]), part.score,
-        )  # fmt: skip
+        part = part.shifted(f0)
         middle = _middles(part)
         found_words[k] = int(((middle >= own0) & (middle < own1)).sum())
         aligned.append((k, part, own0, own1))
@@ -425,13 +422,12 @@ def transcribe(
         found_words[k] = max(hi - lo, 0)
         if hi <= lo:
             continue
-        restart = part.restart[lo:hi].copy()
+        kept = part.take(slice(lo, hi))
         if not agreed:
+            restart = kept.restart.copy()
             restart[0] = False  # a jump made inside the neighbour's stretch is not this piece's
-        parts.append(Aligned(
-            part.words[lo:hi], part.first[lo:hi], part.last[lo:hi], part.second[lo:hi], part.penult[lo:hi],
-            part.whole[lo:hi], restart, part.confidence[lo:hi], part.letters[lo:hi], part.score,
-        ))  # fmt: skip
+            kept = replace(kept, restart=restart)
+        parts.append(kept)
     said = [(a * FRAME_S, (b + 1) * FRAME_S) for a, b in spoken]
     pieces = [
         Piece(s, e, loc, place, n, loc.locations if not n and loc and len(loc.locations) > 1 and loc.score >= TIED_SCORE else [])
@@ -439,13 +435,17 @@ def transcribe(
     ]  # fmt: skip
     if not parts:
         return Transcript([], pieces, said)
-    whole = Aligned(*(np.concatenate([getattr(p, name) for p in parts]) for name in (
-        "words", "first", "last", "second", "penult", "whole", "restart", "confidence", "letters",
-    )), score=float(np.mean([p.score for p in parts])))  # fmt: skip
-    whole = _drop_faint_ends(_drop_strays(whole, corpus))
+    whole = _drop_faint_ends(_drop_strays(Aligned.joined(parts), corpus))
     if whole.words.shape[0] == 0:
         return Transcript([], pieces, said)
-    starts, ends = snapped(wave, whole, corpus)
+    quiet = pauses(wave)
+    behind = late(whole, quiet)[0] if quiet is not None else np.zeros(whole.words.shape[0], dtype=np.int64)
+    starts, ends = snapped(wave, whole, corpus, lead_s=acoustic.lead_s, quiet=quiet)
+    # A letter marked late was heard, only not when it was said: the model's two readings of
+    # that moment disagree on where to write it, which says nothing against the word.
+    confidence = whole.confidence.copy()
+    for i in np.flatnonzero(behind):
+        confidence[i] = np.exp(whole.sure[i][: -behind[i]].mean())
     words = []
     previous = None
     for i, w in enumerate(whole.words):
@@ -453,13 +453,13 @@ def transcribe(
             # A basmala that opens a surah belongs to the surah of the word after it.
             later = [int(x) for x in whole.words[i + 1 : i + 2] if x != FILLER]
             surah = corpus.words[later[0]].surah if later else 0
-            words.append(TimedWord(surah, 0, 0, float(starts[i]), float(ends[i]), False, float(whole.confidence[i]), ()))
+            words.append(TimedWord(surah, 0, 0, float(starts[i]), float(ends[i]), False, float(confidence[i]), ()))
             continue
         cw = corpus.words[int(w)]
         went_back = bool(whole.restart[i]) or (previous is not None and int(w) <= previous)
         words.append(TimedWord(
-            cw.surah, cw.ayah, cw.index, float(starts[i]), float(ends[i]), went_back, float(whole.confidence[i]),
-            letter_times(cw.letters, whole.letters[i], float(starts[i]), float(ends[i])),
+            cw.surah, cw.ayah, cw.index, float(starts[i]), float(ends[i]), went_back, float(confidence[i]),
+            letter_times(cw.letters, whole.letters[i], float(starts[i]), float(ends[i]), acoustic.lead_s, int(behind[i])),
         ))  # fmt: skip
         previous = int(w)
     return Transcript(words, pieces, said)

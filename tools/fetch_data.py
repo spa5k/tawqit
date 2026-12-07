@@ -13,6 +13,7 @@ from pathlib import Path
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 MODEL = "https://huggingface.co/Abdou/quran-asr-tiny/resolve/a291b33fd5a31cc4f212363ee1ba2d56d9710b49"
+LARGER = "https://huggingface.co/Abdou/quran-asr-small/resolve/89fa27a5f643fe6c565725f7869a7312337d9e3c"
 TAJWEED = "https://raw.githubusercontent.com/cpfair/quran-tajweed/master"
 
 # path under data/, where from, sha256
@@ -22,6 +23,12 @@ FILES = [
     ("vendor/quran-asr-tiny/tokens.txt", f"{MODEL}/tokens.txt",
      "75b53814499cee84a07c7b7a318524d30bcaf84273c0f8b28a04176023e8c74f"),
     ("vendor/quran-asr-tiny/LICENSE", f"{MODEL}/LICENSE", None),
+    # The larger model of the same family, for `tawqit --model data/vendor/quran-asr-small`.
+    ("vendor/quran-asr-small/model.int8.onnx", f"{LARGER}/model.int8.onnx",
+     "88f9df290d57b8890275d79187b77515aeeb12626a42bc76cbd0f8bfcaff00f0"),
+    ("vendor/quran-asr-small/tokens.txt", f"{LARGER}/tokens.txt",
+     "75b53814499cee84a07c7b7a318524d30bcaf84273c0f8b28a04176023e8c74f"),
+    ("vendor/quran-asr-small/LICENSE", f"{LARGER}/LICENSE", None),
     ("text/hafs_uthmani.json", "https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranuthmanihaf.json",
      "1102ef9e0bab89a28c90b513b5281687948dddc905dcef2e1af9206bb151b91f"),
     ("vendor/quran-tajweed/tajweed.json", f"{TAJWEED}/output/tajweed.hafs.uthmani-pause-sajdah.json",

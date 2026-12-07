@@ -15,7 +15,7 @@ only in special cases. One is used here: a word whose first sound is a hissing c
 (seen, sheen or sad) after a word that ends in a voiced sound. The hiss begins abruptly and
 is easy to find in the upper part of the spectrum.
 
-    uv run python -I experiments/exp02_align/exp02.py prepare
+    uv run python -I experiments/exp02_align/exp02.py prepare      (once for each acoustic model)
     uv run python -I experiments/exp02_align/exp02.py evaluate [condition] [method ...]
     uv run python -I experiments/exp02_align/exp02.py tracker [condition]
 """
@@ -37,7 +37,7 @@ from tawqit.augment import degrade
 from tawqit.locate import Locator
 from tawqit.signal import HOP, HOP_S, envelope_db, levels, speech_runs
 from tawqit.text import FILLER, Corpus
-from tawqit.timing import METHODS, snapped
+from tawqit.timing import snapped, spikes
 from tawqit.track import transcribe
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,13 +48,17 @@ TEXT = DATA / "text" / "hafs_uthmani.json"
 AUDIO = DATA / "audio" / "everyayah"
 PASSAGES = DATA / "exp01" / "passages.json"
 OUT = DATA / "exp02"
-CACHE = OUT / "cache"
+CACHE = OUT / "cache"  # each passage's sound and the truth read from it
+SCORES = OUT / "scores" / MODEL.name  # and what one acoustic model made of it
 TRUTH_PAUSE_S = 0.25
 MIN_RANGE_DB = 30  # truth is read only from recordings whose background is this far under the voice
 
 ALIGN_ARGS = ""  # JSON of keyword arguments for align(), for trying settings
 
 _state: dict = {}
+# Ways of turning letter marks into word edges, to set side by side; "snapped" is the engine's
+# own, with the delay table of whichever acoustic model is in use (filled in by _init_eval).
+METHODS: dict = {"spikes": spikes, "snapped, no delay table": snapped, "snapped": snapped}
 
 
 def _init() -> None:
@@ -64,42 +68,48 @@ def _init() -> None:
 def _prepare(job: tuple[int, dict]) -> int:
     index, passage = job
     acoustic: Acoustic = _state["acoustic"]
-    waves = [
-        decode(str(AUDIO / passage["reciter"] / f"{passage['surah']:03d}{a:03d}.mp3")) for a in passage["ayahs"]
-    ]
-    wave = np.concatenate(waves)
-    env = envelope_db(wave)
-    lv = levels(env)
-    cuts = np.concatenate([[0], np.cumsum([w.shape[0] for w in waves])]) // HOP
-    onsets, offsets, pauses = [], [], []
-    for a, b in zip(cuts, cuts[1:]):
-        runs = speech_runs(env[a:b], lv, min_gap_s=TRUTH_PAUSE_S)
-        start = a * HOP_S
-        if runs:
-            onsets.append((start + runs[0].on_early, start + runs[0].on_late))
-            offsets.append((start + runs[-1].off_early, start + runs[-1].off_late))
-            pauses.extend(
-                (start + p.off_early, start + p.off_late, start + q.on_early, start + q.on_late)
-                for p, q in zip(runs, runs[1:])
-            )
-        else:
-            onsets.append((np.nan, np.nan))
-            offsets.append((np.nan, np.nan))
-    np.savez(
-        CACHE / f"{index:04d}.npz",
-        wave=(wave * 32767).astype(np.int16),
-        log_probs=acoustic.log_probs_windowed(wave),
-        onsets=np.array(onsets),
-        offsets=np.array(offsets),
-        pauses=np.array(pauses).reshape(-1, 4),
-        range_db=lv.loud - lv.floor,
-    )
+    signal = CACHE / f"{index:04d}.npz"
+    if signal.exists():
+        wave = np.load(signal)["wave"].astype(np.float32) / 32767
+    else:
+        waves = [
+            decode(str(AUDIO / passage["reciter"] / f"{passage['surah']:03d}{a:03d}.mp3")) for a in passage["ayahs"]
+        ]
+        wave = np.concatenate(waves)
+        env = envelope_db(wave)
+        lv = levels(env)
+        cuts = np.concatenate([[0], np.cumsum([w.shape[0] for w in waves])]) // HOP
+        onsets, offsets, pauses = [], [], []
+        for a, b in zip(cuts, cuts[1:]):
+            runs = speech_runs(env[a:b], lv, min_gap_s=TRUTH_PAUSE_S)
+            start = a * HOP_S
+            if runs:
+                onsets.append((start + runs[0].on_early, start + runs[0].on_late))
+                offsets.append((start + runs[-1].off_early, start + runs[-1].off_late))
+                pauses.extend(
+                    (start + p.off_early, start + p.off_late, start + q.on_early, start + q.on_late)
+                    for p, q in zip(runs, runs[1:])
+                )
+            else:
+                onsets.append((np.nan, np.nan))
+                offsets.append((np.nan, np.nan))
+        np.savez(
+            signal,
+            wave=(wave * 32767).astype(np.int16),
+            onsets=np.array(onsets),
+            offsets=np.array(offsets),
+            pauses=np.array(pauses).reshape(-1, 4),
+            range_db=lv.loud - lv.floor,
+        )
+        wave = (wave * 32767).astype(np.int16).astype(np.float32) / 32767  # as it is read back
+    np.save(SCORES / f"{index:04d}.npy", acoustic.log_probs_windowed(wave))
     return index
 
 
 def prepare() -> None:
     passages = json.loads(PASSAGES.read_text())
     CACHE.mkdir(parents=True, exist_ok=True)
+    SCORES.mkdir(parents=True, exist_ok=True)
     started = time.time()
     with Pool(14, initializer=_init) as pool:
         for _ in pool.imap_unordered(_prepare, list(enumerate(passages))):
@@ -115,7 +125,7 @@ def _aligned_passage(job: tuple[int, dict]) -> dict | None:
     acoustic: Acoustic = _state["acoustic"]
     data = np.load(CACHE / f"{index:04d}.npz")
     wave = data["wave"].astype(np.float32) / 32767
-    log_probs = data["log_probs"]
+    log_probs = np.load(SCORES / f"{index:04d}.npy")
     condition = _state["condition"]
     if condition != "clean":
         wave = degrade(wave, condition, np.random.default_rng(index))
@@ -141,9 +151,11 @@ def _aligned_passage(job: tuple[int, dict]) -> dict | None:
 
 def _init_eval(condition: str, variants: dict[str, dict] | None = None) -> None:
     _init()
+    lead_s = _state["acoustic"].lead_s
+    METHODS["snapped"] = partial(snapped, lead_s=lead_s)
     if variants is not None:
         METHODS.clear()
-        METHODS.update({name: partial(snapped, **kw) for name, kw in variants.items()})
+        METHODS.update({name: partial(snapped, lead_s=lead_s, **kw) for name, kw in variants.items()})
     _state["condition"] = condition
     _state["align"] = json.loads(ALIGN_ARGS) if ALIGN_ARGS else {}
     corpus = Corpus(TEXT)
@@ -403,6 +415,7 @@ def tracker(condition: str) -> None:
     print(f"pieces with no Quran found in them: {sum(r['unplaced'] for r in done)} of {sum(r['pieces'] for r in done)}")
     conf = np.array([c for r in done for c in r["confidence"]])
     print("confidence of right words, percentiles 0.1/1/5/50:", np.round(np.percentile(conf, [0.1, 1, 5, 50]), 2))
+    print(f"right words the model was unsure of (confidence under 0.5): {(conf < 0.5).mean():.2%}")
     print("confidence of words not in the passage:", np.round(sorted(c for r in done for c in r["stray_confidence"]), 2))
     header = f"{'':<34} {'n':>5} {'bias':>7} {'median':>7} {'p90':>7} {'<=20ms':>7} {'<=50ms':>7} {'<=100ms':>7} {'>300ms':>7}"
     print(f"\nboundary error in ms, on the recordings quiet enough to give a truth\n{header}")

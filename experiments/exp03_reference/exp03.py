@@ -62,7 +62,7 @@ def _passage(job: tuple[int, dict]) -> dict | None:
         return None
     al = a["aligned"]
     surah, reciter = passage["surah"], passage["reciter"]
-    starts, ends = snapped(a["wave"], al, corpus)
+    starts, ends = snapped(a["wave"], al, corpus, lead_s=exp02._state["acoustic"].lead_s)
     spoken_once = {int(w) for w in al.words if w != FILLER and (al.words == w).sum() == 1}
     place = {int(w): i for i, w in enumerate(al.words)}
 
@@ -131,12 +131,12 @@ def compare() -> None:
     ]:  # fmt: skip
         rows = [r for d in done if d["usable"] or kind == "hiss_start" for r in d["rows"] if r[0] == kind]
         print(f"\n== {title}; error against the signal, ms\n{header}")
-        for col, name in [(1, "small model, letter marks"), (2, "small model, snapped to silence"), (3, "reference aligner (MFA)")]:
+        for col, name in [(1, "letter model, its marks"), (2, "letter model, snapped to silence"), (3, "reference aligner (MFA)")]:
             print(exp02._row(name, np.array([r[col] for r in rows])))
 
     pairs = [p for d in done for p in d["pairs"]]
     diff = np.array([p[1] for p in pairs])
-    print(f"\n== every word start with no pause before it: small model's letter mark minus the reference, ms\n{header}")
+    print(f"\n== every word start with no pause before it: the letter model's mark minus the reference, ms\n{header}")
     print(exp02._row("all such words", diff))
 
     classes = sorted({first_sound(p[0]) for p in pairs})
