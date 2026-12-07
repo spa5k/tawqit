@@ -23,6 +23,7 @@ from pathlib import Path
 from .acoustic import Acoustic
 from .audio import SAMPLE_RATE, decode, playable
 from .joins import find as find_joins
+from .reading import ayah_ends, settle
 from .locate import Locator
 from .letters import Tajweed, spans
 from .text import Corpus
@@ -114,6 +115,10 @@ def write(
     result = transcribe(wave, acoustic, corpus, locator, within=within)
     took = time.perf_counter() - started
     words = rows(result, corpus, tajweed)
+    # The sounds two words share, then each word's rules as they held where the reciter
+    # stopped and where they read on (reading.py).
+    shared = find_joins(words)
+    reading = settle(words, shared, ayah_ends(words, corpus.ayah_lengths))
     name = name_of(file)
     play = out / "audio" / f"{name}.flac"
     if not play.exists() or play.stat().st_mtime < file.stat().st_mtime:
@@ -139,7 +144,11 @@ def write(
         "formulas": [[round(a, 2), round(b, 2)] for a, b in result.formulas],
         "words": words,
         # Sounds that two words recited without a pause share (see joins.py).
-        "joins": find_joins(words),
+        "joins": shared,
+        # Every stop, against the stopping signs of the mushaf, and the places read through
+        # where the text looks for one.
+        "stops": reading["stops"],
+        "passed": reading["passed"],
     }
     # Written whole and then moved into place, so the page never reads half a file.
     partial = out / f".{name}.partial"

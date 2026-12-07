@@ -28,7 +28,7 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
   const words = createMemo(() => props.recording.words);
   const joins = createMemo(() => props.recording.joins ?? []);
   const ties = createMemo(() => tiesOf(words(), joins()));
-  const blocks = createMemo(() => blocksOf(words(), ties()));
+  const blocks = createMemo(() => blocksOf(words(), ties(), props.recording.stops ?? []));
   const rows = createMemo(() => rowsOf(props.recording, blocks()));
   const stats = createMemo(() => statsOf(props.recording, blocks()));
   const checks = createMemo(() => checksOf(props.recording, blocks()));
@@ -284,7 +284,11 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
                           {(w, k) => (
                             <>
                               <Show when={w().pause}>
-                                <span class="pause" dir="ltr" title={`A pause of ${w().pause.toFixed(1)} s`}>
+                                <span
+                                  class={["pause", { unsigned: w().sign === null }]}
+                                  dir="ltr"
+                                  title={`A stop of ${w().pause.toFixed(1)} s. ${w().sign ? `The mushaf marks "${w().sign}" here.` : w().sign === null ? "No stopping sign is written here." : ""}`}
+                                >
                                   {w().pause.toFixed(1)}
                                 </span>{" "}
                               </Show>
@@ -332,6 +336,8 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
             joins={joins()}
             sounding={sounding()?.join ?? null}
             unit={props.recording.count_s}
+            stops={props.recording.stops ?? []}
+            passed={props.recording.passed ?? []}
             checks={checks()}
             kept={kept()}
             onSeek={seek}

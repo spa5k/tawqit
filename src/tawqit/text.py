@@ -66,6 +66,8 @@ class Corpus:
         for i, w in enumerate(words):
             first, _ = self.ayah_words.get((w.surah, w.ayah), (i, i))
             self.ayah_words[(w.surah, w.ayah)] = (first, i)
+        # How many words each ayah has.
+        self.ayah_lengths = {key: last - first + 1 for key, (first, last) in self.ayah_words.items()}
 
         # The search string is the text as it is recited: a basmala opens every surah but
         # at-Tawbah, and only in al-Fatiha is it a numbered ayah. Those extra letters map to

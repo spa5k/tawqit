@@ -1,7 +1,12 @@
-import { clock, countsFor, type Join, type Recording, type Rule, RULES, surahName, type Word } from "./api";
+import { clock, countsFor, type Join, type Recording, type Rule, RULES, type Stop, surahName, type Word } from "./api";
 
 /** What the page works out from a recording's words before drawing anything: the ayahs as
  *  they were recited, the lines of sound, the things worth checking by ear. */
+
+const median = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted.length ? sorted[sorted.length >> 1] : null;
+};
 
 export const GAP_S = 2.5; // a silence this long between words is a break in the recitation
 export const PAUSE_S = 0.3; // a silence this long inside an ayah is shown as a pause
@@ -16,6 +21,7 @@ export type Entry = {
   index: number;
   word: Word;
   pause: number; // seconds of silence before the word, inside the ayah
+  sign?: string | null; // the stopping sign written where that silence is; null for none, absent if not known
   tie: number; // the join that runs from this word into the next, as an index into the joins, or -1
 };
 
@@ -42,15 +48,16 @@ export function tiesOf(words: Word[], joins: Join[]): Int32Array {
   return out;
 }
 
-export function blocksOf(words: Word[], ties: Int32Array): Block[] {
+export function blocksOf(words: Word[], ties: Int32Array, stops: Stop[] = []): Block[] {
   const blocks: Block[] = [];
+  const stopped = new Map(stops.map((s) => [s.word, s]));
   words.forEach((word, index) => {
     const last = blocks.at(-1);
     const sameAyah = last && last.surah === word.surah && last.ayah === word.ayah && !word.repeat;
     const gap = index ? word.start - words[index - 1].end : word.start;
     const entry = { index, word, pause: 0, tie: ties[index] };
     if (last && sameAyah && gap < GAP_S) {
-      last.words.push({ ...entry, pause: gap >= PAUSE_S ? gap : 0 });
+      last.words.push({ ...entry, pause: gap >= PAUSE_S ? gap : 0, sign: stopped.get(index - 1)?.sign });
       last.end = word.end;
       return;
     }
@@ -254,13 +261,9 @@ export function statsOf(recording: Recording, blocks: Block[]): Stats {
   };
 }
 
-const median = (values: number[]) => {
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted.length ? sorted[sorted.length >> 1] : null;
-};
-
-/** How this reciter keeps each rule: how many letters it is on, and how long they held it. */
-export type Kept = { rule: Rule; letters: number; held: number | null; wanted: string | undefined };
+/** How this reciter keeps each rule: how many letters it is on, how long they usually held
+ *  it (in counts), and how many were held for under half of that or over twice it. */
+export type Kept = { rule: Rule; letters: number; held: number | null; wanted: string | undefined; short: number; long: number };
 
 export function keptOf(recording: Recording): Kept[] {
   const letters = new Map<Rule, number>();
@@ -272,7 +275,17 @@ export function keptOf(recording: Recording): Kept[] {
       if (part.held && recording.count_s) held.set(part.rule, [...(held.get(part.rule) ?? []), part.held / recording.count_s]);
     }
   }
+  // The engine's own usual length is the better one: it knows a sound two words share as one.
+  const usual = recording.judged?.usual ?? {};
+  const off = recording.judged?.off ?? [];
   return (Object.keys(RULES) as Rule[])
     .filter((rule) => letters.has(rule))
-    .map((rule) => ({ rule, letters: letters.get(rule)!, held: median(held.get(rule) ?? []), wanted: countsFor(rule) }));
+    .map((rule) => ({
+      rule,
+      letters: letters.get(rule)!,
+      held: usual[rule] && recording.count_s ? usual[rule].seconds / recording.count_s : median(held.get(rule) ?? []),
+      wanted: countsFor(rule),
+      short: off.filter((o) => o.rule === rule && o.verdict === "short").length,
+      long: off.filter((o) => o.rule === rule && o.verdict === "long").length,
+    }));
 }

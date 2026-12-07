@@ -9,7 +9,8 @@ export type Word = {
   text: string;
   cuts: number[]; // where each letter starts in `text`
   letters: number[]; // when each letter starts, in seconds; empty if unknown
-  rules: (Rule | null)[]; // the tajweed rule on each letter
+  rules: (Rule | null)[]; // the tajweed rule on each letter, as it held where the reciter stopped and read on
+  written?: (Rule | null)[]; // the rules as the text marks them, where those differ
   fine?: boolean; // timed sound by sound by the phone-level aligner
   held?: (number | null)[]; // how long each letter's held sound (long vowel, nasal) lasted
   sound?: ("vowel" | "nasal" | null)[]; // which of the two it was
@@ -77,6 +78,30 @@ export type Recording = {
   count_s?: number | null; // seconds per count for this reciter, from their natural madds
   words: Word[];
   joins?: Join[];
+  stops?: Stop[];
+  passed?: { word: number; at: number; sign: "ayah end" | "must stop" | "saktah" }[];
+  judged?: { usual: Partial<Record<Rule, { seconds: number; sounds: number }>>; off: Off[] };
+};
+
+/** A place where the reciter stopped. */
+export type Stop = {
+  word: number; // the word stopped on
+  start: number;
+  end: number | null; // when the reciter began again; null at the end of the recording
+  where: "ayah end" | "inside";
+  sign: string | null; // the stopping sign written after the word: "may stop", "better to go on", ...
+  then: "went on" | "went back" | "went elsewhere" | "ended";
+};
+
+/** A held sound far from this reciter's usual length for its rule. */
+export type Off = {
+  word: number;
+  letter?: number;
+  join?: number;
+  rule: Rule;
+  held: number;
+  usual: number;
+  verdict: "short" | "long";
 };
 
 export type Summary = {

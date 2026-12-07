@@ -12,20 +12,19 @@ reciter did not pause between the two. When the sound was heard comes from the p
 aligner (refine.py); without it the time is a rough one from the letter times, and the join
 says so.
 
-Not covered: an ayah's last word read on into the next ayah. The rules marked on the text
-assume a stop there, so nothing says what such a pair shares.
+An ayah's last word read on into the next ayah joins it too. The text marks nothing there,
+since it assumes a stop, so that join is worked out from the spelling (reading.spelt).
 """
 
 from .letters import letters
+from .reading import DRAWN, HIDDEN, MERGED, follows, marked, spelt
 
 PAUSE_S = 0.05  # words further apart than this share nothing: the reciter stopped between them
 
-# The first word's letter is not said by itself: it becomes part of the second word's first.
-MERGED = {"idghaam_ghunnah", "idghaam_no_ghunnah", "idghaam_shafawi", "idghaam_mutajanisayn", "idghaam_mutaqaribayn"}
-# It is held as a nasal sound, shaped by the letter that follows.
-HIDDEN = {"ikhfa", "ikhfa_shafawi", "iqlab"}
-# A long vowel ending the first word, lengthened because the second begins with a hamza.
-DRAWN = {"madd_munfasil"}
+# Three kinds of join (the names are reading.py's). MERGED: the first word's letter is not
+# said by itself, it becomes part of the second word's first. HIDDEN: it is held as a nasal
+# sound, shaped by the letter that follows. DRAWN: a long vowel ending the first word,
+# lengthened because the second begins with a hamza.
 NASAL = {"idghaam_ghunnah", "idghaam_shafawi"} | HIDDEN
 
 _VOWELS = set("َُِ")  # fatha, damma, kasra
@@ -37,7 +36,7 @@ _TANWEEN = set("ًࣰٌࣱٍࣲۭۢ")
 def link(first: dict, second: dict) -> dict | None:
     """The sound two words share when the second is recited straight after the first, as
     {"rule", "from", "into"}: the rule, and the letters of each word that take part. None if
-    the second is not the next word of the same ayah, or they share nothing.
+    the second is not the next word in the text, or they share nothing.
 
     A rule inside a word can reach its last letter (the kaf of "ladunka" is marked with the
     noon hidden before it), so the first word must also end the way a joining word does: on a
@@ -47,9 +46,10 @@ def link(first: dict, second: dict) -> dict | None:
     the rule that joins the two, and nothing inside its own word can reach it, so where it
     names such a rule that is the one taken.
     """
-    if (first["surah"], first["ayah"], first["word"] + 1) != (second["surah"], second["ayah"], second["word"]):
-        return None
-    rules, after = first.get("rules") or [], second.get("rules") or []
+    how = follows(first, second)
+    if how != "word":
+        return spelt(first, second) if how == "ayah" else None
+    rules, after = marked(first), marked(second)
     units = letters(first["text"])
     if not first["word"] or not after or after[0] == "hamzat_wasl" or len(units) != len(rules) or not rules:
         return None
@@ -67,16 +67,19 @@ def link(first: dict, second: dict) -> dict | None:
         taking.insert(0, last - 1)
     if after[0] in MERGED | HIDDEN:
         rule = after[0]
+    elif last and len(taking) == 1 and rules[last - 1] == rule and not _VOWELS & set(units[last - 1]):
+        return None  # the rule is the one inside the word, and nothing joins it to the next
     return {"rule": rule, "from": taking, "into": [0]} if rule in MERGED | HIDDEN else None
 
 
-def find(words: list[dict], heard: dict[int, tuple[float, float]] | None = None) -> list[dict]:
+def find(words: list[dict], heard: dict[int, tuple[float, float, bool]] | None = None) -> list[dict]:
     """Every sound two neighbouring words share, in order.
 
-    `heard` gives, by the index of the first word, when the aligner heard the sound
-    (refine.merge fills it in). A join without that gets a rough time from the letters and
-    `fine: false`: for a merged sound, the second word's first letter; for a hidden one or a
-    long vowel, from the letter that carries it to the end of the first word.
+    `heard` gives, by the index of the first word, when the sound was heard and whether that
+    is the aligner's own answer or a correction of it (refine.merge fills it in). A join
+    without one gets a rough time from the letters: for a merged sound, the second word's
+    first letter; for a hidden one or a long vowel, from the letter that carries it to the
+    end of the first word. `fine` is true only for the aligner's own answer.
     """
     heard = heard or {}
     out = []
@@ -88,13 +91,15 @@ def find(words: list[dict], heard: dict[int, tuple[float, float]] | None = None)
         if not shared:
             continue
         # The sound lies inside its two words, wherever the aligner put its phones.
-        start, end = heard.get(i, (0.0, 0.0))
+        start, end, sure = heard.get(i, (0.0, 0.0, False))
         start, end = max(start, first["start"]), min(end, second["end"])
-        fine = end > start
-        if not fine and shared["rule"] in MERGED:
+        placed, fine = end > start, sure and end > start
+        if placed:
+            pass
+        elif shared["rule"] in MERGED:
             times = second.get("letters") or []
             start, end = second["start"], times[1] if len(times) > 1 else second["end"]
-        elif not fine:
+        else:
             times = first.get("letters") or []
             at = shared["from"][-1 if shared["rule"] in HIDDEN else 0]
             start, end = times[at] if at < len(times) else first["start"], first["end"]

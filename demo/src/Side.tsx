@@ -1,13 +1,14 @@
-import { createEffect, For, Show } from "solid-js";
-import { clock, type Join, type Rule, RULES, type Word } from "./api";
-import { type Check, type Kept, ms } from "./model";
+import { createEffect, createMemo, For, Show } from "solid-js";
+import { clock, type Join, type Rule, RULES, type Stop, type Word } from "./api";
+import { type Check, type Kept, ms, refOf } from "./model";
 
-export type Tab = "joins" | "check" | "tajweed";
+export type Tab = "joins" | "stops" | "tajweed" | "check";
 
 const short = (rule: Rule) => RULES[rule].name.split(",")[0];
 
-/** Lists to go through a recording by, beside its text: the sounds two words share, the
- *  places worth checking by ear, and how each tajweed rule was kept. A row plays from there. */
+/** Lists to go through a recording by, beside its text: the sounds two words share, where the
+ *  reciter stopped, how each tajweed rule was kept, and the places worth checking by ear. A
+ *  row plays from there. */
 export function Side(props: {
   tab: Tab;
   onTab: (tab: Tab) => void;
@@ -15,6 +16,8 @@ export function Side(props: {
   joins: Join[];
   sounding: Join | null; // the shared sound being recited now
   unit: number | null | undefined; // seconds in one count, for this reciter
+  stops: Stop[];
+  passed: { word: number; at: number; sign: string }[];
   checks: Check[];
   kept: Kept[];
   onSeek: (time: number) => void;
@@ -39,17 +42,45 @@ export function Side(props: {
     },
   );
 
+  // Stops inside an ayah are the ones a reader chooses; an ayah's end is a stop by itself.
+  const inside = createMemo(() => props.stops.filter((s) => s.where === "inside"));
+  const told = createMemo(() => {
+    const all = inside();
+    const count = (test: (s: Stop) => boolean) => all.filter(test).length;
+    const through = (sign: string) => props.passed.filter((p) => p.sign === sign).length;
+    return {
+      ends: props.stops.length - all.length,
+      signed: count((s) => s.sign !== null),
+      unsigned: count((s) => s.sign === null),
+      back: count((s) => s.sign === null && s.then === "went back"),
+      readOn: through("ayah end"),
+      must: through("must stop"),
+      saktah: through("saktah"),
+    };
+  });
+  // Stops and the signs read through, in the order they came.
+  const places = createMemo(() =>
+    [
+      ...inside().map((s) => ({ at: s.start, word: s.word, sign: s.sign, then: s.then as string, length: s.end === null ? null : s.end - s.start, missed: false })),
+      ...props.passed.filter((p) => p.sign !== "ayah end").map((p) => ({ at: p.at, word: p.word, sign: p.sign, then: "read through", length: null, missed: true })),
+    ].sort((a, b) => a.at - b.at),
+  );
+  const judged = () => props.kept.some((row) => row.short || row.long);
+
   return (
     <aside class="side">
       <nav class="tabs">
         <button class={{ on: props.tab === "joins" }} onClick={() => props.onTab("joins")}>
-          Shared sounds <small>{props.joins.length}</small>
+          Shared <small>{props.joins.length}</small>
         </button>
-        <button class={{ on: props.tab === "check" }} onClick={() => props.onTab("check")}>
-          To check <small>{props.checks.length}</small>
+        <button class={{ on: props.tab === "stops" }} onClick={() => props.onTab("stops")}>
+          Stops <small>{inside().length}</small>
         </button>
         <button class={{ on: props.tab === "tajweed" }} onClick={() => props.onTab("tajweed")}>
           Tajweed
+        </button>
+        <button class={{ on: props.tab === "check" }} onClick={() => props.onTab("check")}>
+          To check <small>{props.checks.length}</small>
         </button>
       </nav>
       <div class="list" ref={(el) => (list = el)}>
@@ -84,6 +115,64 @@ export function Side(props: {
             )}
           </For>
         </Show>
+        <Show when={props.tab === "stops"}>
+          <p class="about">
+            Where the reciter stopped inside an ayah, against the stopping signs written in the mushaf. Of {inside().length} such stops,{" "}
+            {told().signed} were at a sign and {told().unsigned} where there is none
+            <Show when={told().unsigned}> (after {told().back} of those the reciter went back before going on)</Show>. They also stopped
+            at {told().ends} ayah ends and read on past {told().readOn}.
+            <Show when={told().must || told().saktah}>
+              {" "}
+              Read through: {told().must} "must stop", {told().saktah} saktah.
+            </Show>{" "}
+            The colours in the text follow: a word stopped on takes the rules of stopping, one read on from the rules of joining.
+          </p>
+          <For each={places()}>
+            {(place) => (
+              <button class={["row", "stop"]} onClick={() => props.onSeek(Math.max(place.at - 1.5, 0))}>
+                <span class="at">{clock(place.at)}</span>
+                <span class="ar" dir="rtl">
+                  {props.words[place.word].text}
+                </span>
+                <span class={["kind", { plain: place.sign !== null && !place.missed }]}>{place.sign ?? "no sign"}</span>
+                <span class="how" title={refOf(props.words[place.word])}>
+                  {place.then}
+                  {place.length === null ? "" : ` · ${place.length.toFixed(1)} s`}
+                </span>
+              </button>
+            )}
+          </For>
+        </Show>
+        <Show when={props.tab === "tajweed"}>
+          <p class="about">
+            Each rule as it held in this recitation, on how many letters, and how long they were usually held, against what the rule asks.
+            A row plays the next place it applies.{" "}
+            <Show when={props.unit} fallback="Lengths need the phone-level timing, which this recording does not have.">
+              <Show when={judged()}>
+                The last column counts sounds held for under half the reciter's own usual length (↓) or over twice it (↑). Studio reciters
+                here get about one in eleven marked that way, so a few mean little.
+              </Show>
+            </Show>
+          </p>
+          <div class="table">
+            <span class="th">rule</span>
+            <span class="th num">letters</span>
+            <span class="th num">held</span>
+            <span class="th num">asks</span>
+            <span class="th num">off</span>
+          </div>
+          <For each={props.kept}>
+            {(row) => (
+              <button class="row table" title={RULES[row.rule].name} onClick={() => props.onRule(row.rule)}>
+                <span class={["what", `t-${RULES[row.rule].group}`]}>{short(row.rule)}</span>
+                <span class="num">{row.letters}</span>
+                <span class="num">{row.held === null ? "–" : row.held.toFixed(1)}</span>
+                <span class="num muted">{row.wanted ?? "–"}</span>
+                <span class="num">{row.short || row.long ? `${row.short}↓ ${row.long}↑` : ""}</span>
+              </button>
+            )}
+          </For>
+        </Show>
         <Show when={props.tab === "check"}>
           <p class="about">
             Places worth hearing: where the reciter went back, where the model was unsure of a word, and stretches given no words.{" "}
@@ -96,29 +185,6 @@ export function Side(props: {
                 <span class={["kind", check.kind.replace(" ", "-")]}>{check.kind}</span>
                 <span class="text">{check.text}</span>
                 <span class="how">{check.detail}</span>
-              </button>
-            )}
-          </For>
-        </Show>
-        <Show when={props.tab === "tajweed"}>
-          <p class="about">
-            Each rule marked on the text recited, on how many letters, and the usual length they were held for, against what the rule asks.
-            A row plays the next place it applies.{" "}
-            <Show when={!props.unit}>Lengths in counts need the phone-level timing, which this recording does not have.</Show>
-          </p>
-          <div class="table">
-            <span class="th">rule</span>
-            <span class="th num">letters</span>
-            <span class="th num">held</span>
-            <span class="th num">asks</span>
-          </div>
-          <For each={props.kept}>
-            {(row) => (
-              <button class="row table" title={RULES[row.rule].name} onClick={() => props.onRule(row.rule)}>
-                <span class={["what", `t-${RULES[row.rule].group}`]}>{short(row.rule)}</span>
-                <span class="num">{row.letters}</span>
-                <span class="num">{row.held === null ? "–" : row.held.toFixed(1)}</span>
-                <span class="num muted">{row.wanted ?? "–"}</span>
               </button>
             )}
           </For>

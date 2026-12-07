@@ -508,7 +508,13 @@ kbd {
   filter: saturate(1.4);
 }
 
-/* A pause inside an ayah: how long, in seconds. */
+/* A stop inside an ayah: how long, in seconds; tinted where the mushaf writes no stopping sign. */
+.pause.unsigned {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+
 .pause {
   display: inline-block;
   padding: 0 0.3em;
@@ -711,6 +717,21 @@ kbd {
   grid-area: how;
 }
 
+.row.stop {
+  grid-template-columns: 3.3rem minmax(0, 1fr) auto auto;
+}
+
+.row.stop .ar {
+  overflow: hidden;
+  font: 20px/1.7 var(--quran);
+  white-space: nowrap;
+}
+
+.kind.plain {
+  background: var(--line);
+  color: var(--muted);
+}
+
 .row.check {
   grid-template-columns: 3.3rem auto minmax(0, 1fr) auto;
   padding-block: 0.35rem;
@@ -731,6 +752,11 @@ kbd {
   white-space: nowrap;
 }
 
+.row.stop .kind:not(.plain) {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
 .kind.went-back,
 .kind.unsure,
 .kind.undecided,
@@ -741,8 +767,8 @@ kbd {
 
 .table {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 3.2rem 3rem 4.6rem;
-  gap: 0.6rem;
+  grid-template-columns: minmax(0, 1fr) 3.1rem 2.1rem 3.9rem 3.4rem;
+  gap: 0.45rem;
   padding: 0.3rem 0.5rem;
 }
 
@@ -754,9 +780,7 @@ kbd {
 }
 
 .table .what {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
 }
 
 .num {

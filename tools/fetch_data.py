@@ -37,7 +37,7 @@ def main() -> None:
         path = DATA / relative
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            request = urllib.request.Request(url, headers={"User-Agent": "tawqit-setup"})
+            request = urllib.request.Request(url, headers={"User-Agent": "research-client"})
             with urllib.request.urlopen(request, timeout=120) as response:
                 path.write_bytes(response.read())
         actual = hashlib.sha256(path.read_bytes()).hexdigest()

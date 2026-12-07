@@ -41,9 +41,9 @@ The page plays the audio with the word and letter being recited highlighted, taj
 coloured, repeats and pauses marked, and it reloads its data whenever `tawqit` rewrites a file.
 It has the recordings on the left, the text in the middle, and the player at the foot. Above
 the controls the line being recited is drawn to scale, right to left like the text: each word
-as wide as it lasted, its letters under it, and the sound beneath. Beside the text are three
-lists to go through a recording by: the sounds two words share, the places worth checking by
-ear, and how long each tajweed rule was held for.
+as wide as it lasted, its letters under it, and the sound beneath. Beside the text are four
+lists to go through a recording by: the sounds two words share, where the reciter stopped,
+how long each tajweed rule was held for, and the places worth checking by ear.
 
 ### Sounds that two words share
 
@@ -62,9 +62,50 @@ somewhere, so each result also lists them as `joins`:
 that the time is a rough one taken from the letter times. On the page the two words are tied
 under the space between them, and the letters of both light up together.
 
-In the 39 recordings here there are 1,665 joins, about one for every seven words, and 1,253 of
-them were heard by the aligner. An ayah's last word read on into the next ayah is not covered:
-the rules marked on the text assume a stop there.
+In the 39 recordings here there are 1,662 joins, about one for every seven words, and 1,457 of
+them were heard by the aligner. 35 are between an ayah's last word and the next ayah's first,
+where the reciter read on.
+
+A noon merged into the next word's first letter with a nasal sound, and a meem into a meem,
+is a doubled letter: its first half ends one word and its second begins the next. So the
+boundary between the two words is put in the middle of that sound. The aligner by itself
+gives nearly all of it to the second word, which left a word like "min" a few hundredths of
+a second long.
+
+### Reading as it was recited
+
+The tajweed rules marked on the text assume each ayah is read straight through and stopped at
+its end. Reciters also stop inside an ayah and read on past the end of one, and then other
+rules hold. Each word's `rules` are therefore the ones that held as it was recited (the
+text's own are kept in `written` where they differ):
+
+- stopped on, a word runs into nothing: no merging or hiding of its noon or tanween, a long
+  vowel or soft letter before its last letter may be drawn out to 2, 4 or 6 counts, a last
+  letter of qalqalah bounces;
+- begun on, a word's first letter takes nothing in, and its alif of joining is sounded;
+- read on past an ayah's end, the last word joins the next one's first, and the rules of
+  stopping on it do not hold.
+
+Each result also lists `stops`, every silence of 0.3 s or more with the stopping sign the
+mushaf writes there (must stop, better to stop, may stop, better to go on, saktah, or none)
+and whether the reciter then went on or went back; and `passed`, the ayah ends, "must stop"
+signs and saktahs read through. In the recordings here there are 967 stops inside an ayah:
+228 at a sign, 739 where there is none, and after 65 of those the reciter went back before
+going on. 116 ayah ends were read past.
+
+`judged` says how each held sound was kept: the reciter's usual length for each rule, and
+the sounds held for under half of that or over twice it. A count is whatever the reciter
+makes it, so sounds are measured against the reciter's own, not against a clock.
+
+How far to trust this (`experiments/exp09_reading`): the rules of stopping, taken off every
+ayah's last word and worked out again from its letters, come back as the annotation marks
+them for 6,230 of 6,236. The rule joining two words, worked out from spelling alone, is the
+one the annotation marks for 99.69% of the 13,041 pairs either of them joins inside an ayah;
+most of the rest are letters merged for being alike ("qad tabayyana"), which are not looked
+for across an ayah's end. The judging is the weak part: studio reciters get 9% of their held
+sounds called short or long, which is mostly the measurement, so only a much higher share
+says anything about a reciter. A long vowel before a hamza in its own word is not judged at
+all, its measured lengths not being believable, nor one before a stop.
 
 ### Finer timing (optional)
 
@@ -75,6 +116,18 @@ gives the length of every held vowel and nasal:
 ```sh
 uv run python tools/refine.py prepare
 modal run tools/mfa_modal.py --corpus data/refine/corpus --out data/refine/mfa.json
+uv run python tools/refine.py merge
+```
+
+The aligner also runs on your own machine, so that the audio goes nowhere. Install it once
+with [micromamba](https://mamba.readthedocs.io) and use `tools/mfa_local.py` for the middle
+step; it gave the same phones and the same boundaries as the run on Modal for the recording it
+was checked on, and took 29 seconds for 20 minutes of audio on a laptop.
+
+```sh
+micromamba create -p data/tools/mfa-env -c conda-forge montreal-forced-aligner=3.4.1
+uv run python tools/refine.py prepare NAME        # only this recording; all of them if none is named
+uv run python tools/mfa_local.py NAME
 uv run python tools/refine.py merge
 ```
 
@@ -143,8 +196,15 @@ Each number comes from a script under `experiments/`.
   the "count" they are expressed in is estimated from the reciter's own natural madds.
 - **Where a shared sound divides.** A noon merged into the next word is one sound in two
   words. The phone-level aligner gives nearly all of it to the second word; the engine's own
-  boundary falls late in it, at 88% of the way through at the median. Neither is checked, so
-  word edges there are left as they were and the sound is listed in `joins` instead.
+  boundary falls late in it, at 88% of the way through at the median. The boundary is put in
+  its middle for the reason given above, not because anything measured says so.
+- **A better acoustic model.** quran-asr-small, the 36 MB sibling of the model used here (MIT,
+  same alphabet), was tried as it is. On two phone recordings by an ordinary reciter the
+  unsure words fall from 24% and 34% to 9% and 18%, and a taraweeh recording that gave
+  nothing gives 38 words, some of them wrong. On the 238 studio passages it finds the same
+  10,943 words, but ayah ends land within 20 ms of the truth for 69% instead of 94%: the
+  timing step is tuned to where the smaller model marks its letters. It is not adopted until
+  that is retuned. `TAWQIT_MODEL=<folder>` runs experiments 2 and 7 with another model.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
 
@@ -159,11 +219,11 @@ plays that. Anyone using the timings with the original files needs to check this
 
 ## Layout
 
-- `src/tawqit/` — the engine: `acoustic`, `locate`, `align`, `timing`, `track`, `letters`, `joins`, `cli`.
+- `src/tawqit/` — the engine: `acoustic`, `locate`, `align`, `timing`, `track`, `letters`, `joins`, `reading`, `cli`.
 - `experiments/` — one folder per experiment, each a script that reproduces its numbers.
 - `demo/` — the page (Vite, Solid 2).
 - `tools/fetch_data.py` — downloads what `data/` needs.
-- `tools/refine.py`, `tools/mfa_modal.py` — the optional finer timing.
+- `tools/refine.py`, `tools/mfa_modal.py`, `tools/mfa_local.py` — the optional finer timing.
 - `data/` — not in the repository.
 
 ## Credits and licences of what this builds on

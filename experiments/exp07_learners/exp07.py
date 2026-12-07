@@ -18,6 +18,7 @@ the repository.
     uv run python -I experiments/exp07_learners/exp07.py report
 """
 
+import os
 import hashlib
 import json
 import sys
@@ -37,7 +38,8 @@ from tawqit.track import transcribe
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
-MODEL = DATA / "vendor" / "quran-asr-tiny"
+# Another acoustic model with the same alphabet can be tried by naming its folder in TAWQIT_MODEL.
+MODEL = Path(os.environ.get("TAWQIT_MODEL") or DATA / "vendor" / "quran-asr-tiny")
 TEXT = DATA / "text" / "hafs_uthmani.json"
 AUDIO = DATA / "audio" / "retasy"
 OUT = DATA / "exp07"
