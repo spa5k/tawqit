@@ -29,6 +29,11 @@ FILES = [
     ("vendor/quran-asr-small/tokens.txt", f"{LARGER}/tokens.txt",
      "75b53814499cee84a07c7b7a318524d30bcaf84273c0f8b28a04176023e8c74f"),
     ("vendor/quran-asr-small/LICENSE", f"{LARGER}/LICENSE", None),
+    # Its checkpoint and training code, for training it further (experiments/exp10_finetune).
+    ("vendor/quran-asr-small/model.pt", f"{LARGER}/model.pt",
+     "8d6b3fbd7d610cd0c53ec3a3dc8f3e38a65ea873e8f5bced714814d9932fbe00"),
+    *((f"vendor/quran-asr-small/code/quran_asr/{name}.py", f"{LARGER}/code/quran_asr/{name}.py", None)
+      for name in ("__init__", "audio", "config", "data", "features", "iqraeval", "model", "quran", "spelling", "text")),
     ("text/hafs_uthmani.json", "https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranuthmanihaf.json",
      "1102ef9e0bab89a28c90b513b5281687948dddc905dcef2e1af9206bb151b91f"),
     ("vendor/quran-tajweed/tajweed.json", f"{TAJWEED}/output/tajweed.hafs.uthmani-pause-sajdah.json",

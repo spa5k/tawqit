@@ -229,6 +229,51 @@ Each number comes from a script under `experiments/`.
     Nobody has listened to them to make sure.
 
   `TAWQIT_MODEL=<folder>` runs experiments 2, 3 and 7 with another model.
+- **Whether to train the acoustic model further.** Both faults that step 1 and step 4 work
+  around come from the models having been trained on single ayahs. `experiments/exp10_finetune`
+  trains quran-asr-small on from its published checkpoint (its author publishes the
+  training code too), on 16 hours of passages by 16 of its own training reciters, cut
+  anywhere and timed word by word by the engine itself; none of the eight test reciters is
+  among them. A trial of 2,500 steps, 25 minutes on a laptop, against the published model:
+  - On clips cut through speech (of passages held back from training) the published model
+    gets about one letter in ten wrong, and
+    it marks an ayah's last letter after the sound has stopped in 72% of ayahs, typically
+    0.4 s late. After training, 2%.
+  - The 238 studio passages: 10,954 words found against 10,937, and unsure of 0.24% of the
+    right words against 2.19%. With background noise 0.38% against 2.26%, and ayah ends
+    within 20 ms for 81% against 76%. With added echo 10,955 words against 10,903. Word and
+    ayah edges on clean audio are the same: the engine was already working around the late
+    letters.
+  - 37 other recordings: unsure of 1% of words against 4%. One phone clip of taraweeh in
+    heavy echo goes from 74 words, two in five of them doubtful, to none: nobody has
+    checked which is nearer the truth.
+  - Learners lose: the prompted words are reported for 57.2% of clips with no hint against
+    60.0%, and 83.7% told the surah against 84.9%. Only studio reciters were trained on. A
+    model half-way between the published weights and the trained ones gets 59.4% and 85.0%
+    and keeps most of the rest (unsure of 0.46% of right studio words, 10,954 found), but
+    not the cure for late letters.
+  - Words read on with no pause are marked 42 ms after their sound begins, against 36 ms:
+    see `losses` in `train.py` for what may cause it. A delay table has not been measured
+    for a trained model.
+
+  Nothing trained is used by the engine yet. What a longer run needs is ordinary people's
+  recordings in the mix, real room echo, and a check that the lateness does not grow. The
+  learners' figures here were run on x86 machines and differ by a few tenths of a point
+  from those above.
+- **Another aligner: Cohere Transcribe 2.** A general speech recogniser (2 billion
+  parameters, and 450 million; Apache 2.0; December 2026) that also times the words of a
+  text it is given, in 10 ms steps. `experiments/exp11_cohere` gives it the 55 quiet
+  passages and their text. Both sizes come out alike:
+  - Edges within 20 ms of the truth: ayah starts 13% (the engine: 87%), ayah ends 60%
+    (94%), word starts after a pause 21% (93%), word starts with no pause 11% (47%). It
+    places every start about 30 ms early; moved by that much, starts with no pause are
+    within 20 ms for 56%, but one in five is still over 100 ms out, where none of the
+    engine's is. A quarter of ayah ends run more than 0.3 s into the silence.
+  - As a reader it is good: 1.1 to 1.2% of letters wrong on these reciters, written in
+    today's spelling without harakat. It read a 17-second phone clip of taraweeh nearly
+    right, in which the engine finds nothing, though it wrote two rare words as common
+    ones. So it may serve to find the place where the engine's own model hears nothing;
+    that has not been built.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
 
@@ -245,6 +290,8 @@ plays that. Anyone using the timings with the original files needs to check this
 
 - `src/tawqit/` — the engine: `acoustic`, `locate`, `align`, `timing`, `track`, `letters`, `joins`, `reading`, `cli`.
 - `experiments/` — one folder per experiment, each a script that reproduces its numbers.
+  `exp10_finetune/train.py` needs torch and runs apart from the engine; `exp11_cohere` needs
+  transformers.
 - `demo/` — the page (Vite, Solid 2).
 - `tools/fetch_data.py` — downloads what `data/` needs.
 - `tools/refine.py`, `tools/mfa_modal.py`, `tools/mfa_local.py` — the optional finer timing.
@@ -259,6 +306,8 @@ plays that. Anyone using the timings with the original files needs to check this
 | Tajweed rules | [cpfair/quran-tajweed](https://github.com/cpfair/quran-tajweed) | CC BY 4.0 |
 | Text the tajweed rules index | [Tanzil](https://tanzil.net) Uthmani text | CC BY 3.0, no changes allowed |
 | Mushaf typeface in the demo | KFGQPC HAFS Uthmanic Script 2.2, King Fahd Glorious Quran Printing Complex | free to use and copy unmodified, not for sale; see `demo/public/fonts/` |
+| Training code and checkpoint in experiment 10 | [Abdou/quran-asr-small](https://huggingface.co/Abdou/quran-asr-small), `code/` and `model.pt` | MIT |
+| Aligner compared in experiment 11 | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and `-nano` | Apache-2.0 |
 | Reference aligner in experiment 3 | [Quran-Lab/mfa-quran-hafs](https://huggingface.co/Quran-Lab/mfa-quran-hafs) with the Montreal Forced Aligner | Apache-2.0 |
 | Test audio | [EveryAyah](https://everyayah.com), [QuranicAudio](https://quranicaudio.com) | not redistributed here |
 | Learner clips in experiment 7 | [RetaSy/quranic_audio_dataset](https://huggingface.co/datasets/RetaSy/quranic_audio_dataset) (Salameh et al., [arXiv 2405.02675](https://arxiv.org/abs/2405.02675)) | none stated; not redistributed here |

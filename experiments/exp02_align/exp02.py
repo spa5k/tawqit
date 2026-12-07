@@ -52,6 +52,7 @@ CACHE = OUT / "cache"  # each passage's sound and the truth read from it
 SCORES = OUT / "scores" / MODEL.name  # and what one acoustic model made of it
 TRUTH_PAUSE_S = 0.25
 MIN_RANGE_DB = 30  # truth is read only from recordings whose background is this far under the voice
+PROCS = int(os.environ.get("TAWQIT_PROCS") or 14)  # fewer on a machine that must stay cool
 
 ALIGN_ARGS = ""  # JSON of keyword arguments for align(), for trying settings
 
@@ -111,7 +112,7 @@ def prepare() -> None:
     CACHE.mkdir(parents=True, exist_ok=True)
     SCORES.mkdir(parents=True, exist_ok=True)
     started = time.time()
-    with Pool(14, initializer=_init) as pool:
+    with Pool(PROCS, initializer=_init) as pool:
         for _ in pool.imap_unordered(_prepare, list(enumerate(passages))):
             pass
     print(f"{len(passages)} passages prepared in {time.time() - started:.0f}s")
@@ -305,7 +306,7 @@ def evaluate(condition: str, only: list[str]) -> None:
     audit = json.loads((DATA / "exp01" / "audit.json").read_text())
     bad = {(a["reciter"], a["surah"]) for a in audit if a["error"] > 0.5}
     jobs = [(i, p) for i, p in enumerate(passages) if (p["reciter"], p["surah"]) not in bad]
-    with Pool(14, initializer=_init_eval, initargs=(condition,)) as pool:
+    with Pool(PROCS, initializer=_init_eval, initargs=(condition,)) as pool:
         results = pool.map(_errors, jobs)
     aligned = [r for r in results if r is not None]
     kept = [r for r in aligned if r["range_db"] >= MIN_RANGE_DB]
@@ -405,7 +406,7 @@ def tracker(condition: str) -> None:
     audit = json.loads((DATA / "exp01" / "audit.json").read_text())
     bad = {(a["reciter"], a["surah"]) for a in audit if a["error"] > 0.5}
     jobs = [(i, p) for i, p in enumerate(passages) if (p["reciter"], p["surah"]) not in bad]
-    with Pool(14, initializer=_init_eval, initargs=(condition,)) as pool:
+    with Pool(PROCS, initializer=_init_eval, initargs=(condition,)) as pool:
         done = pool.map(_tracked, jobs)
     expected, found = sum(r["expected"] for r in done), sum(r["found"] for r in done)
     ayahs, whole = sum(r["ayahs"] for r in done), sum(r["ayahs_whole"] for r in done)
@@ -439,7 +440,7 @@ def sweep(conditions: list[str]) -> None:
     jobs = list(enumerate(passages))
     print(f"{'condition':<8} {'setting':<30} {'n':>5} {'<=20ms':>7} {'<=50ms':>7} {'>300ms':>7}   starts <=20  ends <=20")
     for condition in conditions:
-        with Pool(14, initializer=_init_eval, initargs=(condition, variants)) as pool:
+        with Pool(PROCS, initializer=_init_eval, initargs=(condition, variants)) as pool:
             kept = [r for r in pool.map(_errors, jobs) if r is not None and r["range_db"] >= MIN_RANGE_DB]
         for name in variants:
             m = [r["methods"][name] for r in kept]
