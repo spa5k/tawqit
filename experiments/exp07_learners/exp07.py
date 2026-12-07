@@ -7,9 +7,11 @@ part of a long ayah; some are not Quran at all (the adhan, the tashahhud, an ist
 About 1,200 clips were also judged by people: read correctly, read wrongly, cut short, more
 than the prompt, some other ayah, or nothing to do with the Quran.
 
-It has no timings. What it can say is whether the engine, given no hint, finds the prompted
-words in a learner's voice, and whether it stays silent on what is not Quran. Its card gives
-no licence, so the audio is fetched for testing and nothing from it is kept in the repository.
+It has no timings. What it can say is whether the engine finds the prompted words in a
+learner's voice, and whether it stays silent on what is not Quran. Every clip is run twice:
+with no hint, and told the surah the prompt is from, as an app that set the prompt would know.
+Its card gives no licence, so the audio is fetched for testing and nothing from it is kept in
+the repository.
 
     uv run --with pyarrow python -I experiments/exp07_learners/exp07.py fetch
     uv run python -I experiments/exp07_learners/exp07.py run
@@ -139,16 +141,25 @@ def _init() -> None:
     _state.update(corpus=corpus, locator=Locator(corpus), acoustic=Acoustic(MODEL / "model.int8.onnx", MODEL / "tokens.txt", threads=1))
 
 
+def _reported(result, corpus: Corpus) -> dict:
+    return {
+        "words": [corpus.ayah_words[(w.surah, w.ayah)][0] + w.word - 1 if w.word else FILLER for w in result.words],
+        "confidence": [round(w.confidence, 3) for w in result.words],
+        "could_be": [[p.first_word, p.last_word] for piece in result.pieces for p in piece.could_be],
+    }
+
+
 def _one(job: tuple[int, dict]) -> dict:
     i, row = job
     corpus, locator, acoustic = _state["corpus"], _state["locator"], _state["acoustic"]
-    out = {"i": i, "words": [], "heard": "", "located": None, "error": None}
+    out = {"i": i, "words": [], "could_be": [], "told": None, "heard": "", "located": None, "error": None}
     try:
         wave = decode(str(AUDIO / "clips" / row["file"]))
-        result = transcribe(wave, acoustic, corpus, locator)
-        for w in result.words:
-            out["words"].append(corpus.ayah_words[(w.surah, w.ayah)][0] + w.word - 1 if w.word else FILLER)
-        out["formulas"] = len(result.formulas)
+        out.update(_reported(transcribe(wave, acoustic, corpus, locator), corpus))
+        if row["group"] in PASSAGES:
+            # Again, told which surah (or which long ayah) the prompt is from, as an app would know.
+            within = corpus.span(*PASSAGES[row["group"]])
+            out["told"] = _reported(transcribe(wave, acoustic, corpus, locator, within=within), corpus)
         # The search alone, before the tracker decides whether to believe it.
         heard = acoustic.greedy(acoustic.log_probs_windowed(wave)).letters
         out["heard"] = heard
@@ -197,44 +208,24 @@ def _outcome(words: list[int], places: list[list[int]], corpus: Corpus) -> str:
 ORDER = ["the prompt", "the prompt and more of its surah", "the prompt and other text", "other text of its surah", "elsewhere", "nothing"]
 
 
+def _on(places: list[list[int]], spots: list[list[int]]) -> bool:
+    return any(a <= q <= b or p <= a <= q for p, q in spots for a, b in places)
+
+
 def _line(title: str, rows: list[dict]) -> str:
     n = len(rows)
+    if not n:
+        return f"{title:<34} {0:>5}"
     counts = Counter(r["outcome"] for r in rows)
-    searched = sum(r["search_right"] for r in rows)
-    cells = " ".join(f"{counts[k] / n:>8.1%}" if n else f"{'':>8}" for k in ORDER)
-    return f"{title:<34} {n:>5} {cells} {searched / n if n else 0:>9.1%}"
+    cells = " ".join(f"{counts[k] / n:>8.1%}" for k in ORDER)
+    offered = sum(r["offered"] for r in rows) / n
+    return f"{title:<34} {n:>5} {cells} {offered:>8.1%} {sum(r['search_right'] for r in rows) / n:>8.1%}"
 
 
-def report() -> None:
-    corpus = Corpus(TEXT)
-    index = json.loads((AUDIO / "index.json").read_text(encoding="utf-8"))
-    done = json.loads((OUT / "results.json").read_text(encoding="utf-8"))
-    known: dict[tuple[str, str], list[list[int]]] = {}
-    rows = []
-    for row, result in zip(index, done):
-        key = (row["group"], row["prompt"])
-        if key not in known:
-            known[key] = expected(corpus, *key)
-        places = known[key]
-        located = result["located"]
-        rows.append({
-            **row, **result, "places": places, "letters": len(bare(row["prompt"])),
-            "outcome": _outcome(result["words"], places, corpus),
-            # The search's best fit, or one of its tied best fits, lies on the prompt.
-            "search_right": bool(located) and any(a <= q <= b or p <= a <= q for p, q in located["places"] for a, b in places),
-        })  # fmt: skip
-    print(f"{len(rows)} clips, {sum(r['seconds'] for r in rows) / 3600:.1f} hours, {len({r['reciter'] for r in rows})} reciters; "
-          f"{sum(r['error'] is not None for r in rows)} could not be read")  # fmt: skip
+def _tables(rows: list[dict], corpus: Corpus) -> None:
     quran = [r for r in rows if r["places"]]
     other = [r for r in rows if not r["places"]]
-    print(f"prompts that are Quran: {len({(r['group'], r['prompt']) for r in quran})} ({len(quran)} clips); "
-          f"that are not: {len({(r['group'], r['prompt']) for r in other})} ({len(other)} clips)")  # fmt: skip
-
-    header = f"{'':<34} {'clips':>5} " + " ".join(f"{h:>8}" for h in ["prompt", "+surah", "+other", "surah", "elsewh.", "nothing"]) + f" {'search':>9}"
-    print("\nWhat the engine reported, with no hint. Columns: only the prompted words; those and more of the same")
-    print("surah; those and text from elsewhere; other words of the same surah only; only text from elsewhere;")
-    print("nothing. Last column: the letter search alone put the clip on the prompt (ties counted).")
-
+    header = f"{'':<34} {'clips':>5} " + " ".join(f"{h:>8}" for h in ["prompt", "+surah", "+other", "surah", "elsewh.", "nothing", "choices", "search"])
     print(f"\nClips a person judged, prompt is Quran\n{header}")
     for label in ["correct", "in_correct", "in_complete", "multiple_aya", "not_match_aya", "not_related_quran"]:
         print(_line(label, [r for r in quran if r["label"] == label]))
@@ -244,10 +235,11 @@ def report() -> None:
     print(f"\nClips judged to be the prompt (correct or in_correct), by length of the prompt in letters\n{header}")
     for lo, hi in [(1, 7), (8, 11), (12, 17), (18, 24), (25, 39), (40, 999)]:
         print(_line(f"{lo} to {hi} letters" if hi < 999 else f"{lo} letters or more", [r for r in read if lo <= r["letters"] <= hi]))
+    print(_line("all of them", read))
 
     print(f"\nThe same clips, by prompt, for the prompts with most clips\n{header}")
     by_prompt = Counter((r["group"], r["prompt"]) for r in read)
-    for (group, prompt), _ in by_prompt.most_common(24):
+    for (group, prompt), _ in by_prompt.most_common(12):
         mine = [r for r in read if (r["group"], r["prompt"]) == (group, prompt)]
         a, b = mine[0]["places"][0]
         where = f"{corpus.ref(a)}-{corpus.words[b].index}" + (f" (+{len(mine[0]['places']) - 1} more)" if len(mine[0]["places"]) > 1 else "")
@@ -255,19 +247,57 @@ def report() -> None:
 
     print("\nClips that should give nothing")
     silent = [
-        ("prompt is an isti'adha", [r for r in other if r["group"] == "Al-Faatihah"]),
-        ("prompt is other worship text", [r for r in other if r["group"] != "Al-Faatihah" and r["label"] != "not_related_quran"]),
+        ("prompt is an isti'adha", [r for r in other if bare(r["prompt"]).startswith("اعوذ")]),
+        ("prompt is other worship text", [r for r in other if not bare(r["prompt"]).startswith("اعوذ") and r["label"] != "not_related_quran"]),
         ("judged not related to the Quran", [r for r in rows if r["label"] == "not_related_quran"]),
     ]
-    either = {r["i"] for _, mine in silent for r in mine}
-    print(f"  all of these together: {len(either)} clips, words reported in {len({r['i'] for _, mine in silent for r in mine if r['words']})}")
+    every = {r["i"]: r for _, mine in silent for r in mine}
+    print(f"  all of these together: {len(every)} clips, words reported in {sum(bool(r['words']) for r in every.values())}, "
+          f"choices offered in {sum(bool(r['could_be']) for r in every.values())}")  # fmt: skip
     for title, mine in silent:
         spoke = [r for r in mine if r["words"]]
-        print(f"  {title:<34} {len(mine):>5} clips, words reported in {len(spoke)} ({len(spoke) / max(len(mine), 1):.1%})")
-        for (group, prompt), n in Counter((r["group"], r["prompt"]) for r in spoke).most_common(6):
-            one = next(r for r in spoke if (r["group"], r["prompt"]) == (group, prompt))
-            said = sorted({corpus.ref(w).rsplit(":", 1)[0] for w in one["words"] if w != FILLER})
-            print(f"      {n:>3} x {group}: {prompt[:60]}  -> e.g. {', '.join(said[:3]) or 'a basmala'}")
+        print(f"  {title:<34} {len(mine):>5} clips, words reported in {len(spoke)} ({len(spoke) / max(len(mine), 1):.1%}), "
+              f"choices offered in {sum(bool(r['could_be']) for r in mine)}")  # fmt: skip
+        for (group, prompt), n in Counter((r["group"], r["prompt"]) for r in spoke).most_common(5):
+            said = Counter(corpus.ref(w).rsplit(":", 1)[0] for r in spoke if (r["group"], r["prompt"]) == (group, prompt) for w in set(r["words"]) if w != FILLER)
+            print(f"      {n:>3} x {group}: {prompt[:50]}  -> {', '.join(k for k, _ in said.most_common(4)) or 'a basmala'}")
+
+
+def report() -> None:
+    corpus = Corpus(TEXT)
+    index = json.loads((AUDIO / "index.json").read_text(encoding="utf-8"))
+    done = json.loads((OUT / "results.json").read_text(encoding="utf-8"))
+    known: dict[tuple[str, str], list[list[int]]] = {}
+    plain, told = [], []
+    for row, result in zip(index, done):
+        key = (row["group"], row["prompt"])
+        if key not in known:
+            known[key] = expected(corpus, *key)
+        places = known[key]
+        located = result["located"]
+        for rows, got in ((plain, result), (told, result["told"])):
+            if got is None:
+                continue
+            rows.append({
+                **row, "i": result["i"], "words": got["words"], "could_be": got["could_be"], "places": places,
+                "letters": len(bare(row["prompt"])), "outcome": _outcome(got["words"], places, corpus),
+                # Nothing reported, but the prompt is among the places offered as equally good.
+                "offered": not got["words"] and _on(places, got["could_be"]),
+                # The search's best fit, or one of its tied best fits, lies on the prompt.
+                "search_right": bool(located) and _on(places, located["places"]),
+            })  # fmt: skip
+    print(f"{len(plain)} clips, {sum(r['seconds'] for r in plain) / 3600:.1f} hours, {len({r['reciter'] for r in plain})} reciters; "
+          f"{sum(r['error'] is not None for r in done)} could not be read")  # fmt: skip
+    print(f"prompts that are Quran: {len({(r['group'], r['prompt']) for r in plain if r['places']})} ({sum(bool(r['places']) for r in plain)} clips); "
+          f"that are not: {len({(r['group'], r['prompt']) for r in plain if not r['places']})} ({sum(not r['places'] for r in plain)} clips)")  # fmt: skip
+    print("\nColumns, as shares of the clips in each row: the engine reported only the prompted words; those and")
+    print("more of the same surah; those and text from elsewhere; other words of the same surah only; only text")
+    print("from elsewhere; nothing. Then: it reported nothing but offered the prompt among places that fit")
+    print("equally well; and the whole-Quran letter search alone put the clip on the prompt (ties counted).")
+    print("\n================ given no hint")
+    _tables(plain, corpus)
+    print(f"\n================ told the surah of the prompt, or the ayah for the two long ayahs ({len(told)} clips)")
+    _tables(told, corpus)
 
 
 if __name__ == "__main__":

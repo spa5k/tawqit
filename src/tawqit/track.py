@@ -32,6 +32,11 @@ STRONG_SCORE = 0.8  # and this well is convincing without any neighbour agreeing
 FAIR_SCORE = 0.5  # a match this weak counts only if it is clearly better than any other place
 CLEAR_MARGIN = 0.1  # "clearly better": this far above the best match anywhere else
 ALONE_LETTERS = 25  # a piece shorter than this cannot start a passage by itself
+# unless it is the whole recording, when there is no neighbour to wait for. Then fewer letters
+# will do if nearly all of them match, and fewer still when the caller has said which surah
+# or ayahs to look in: (letters, score) with no such hint, and with one.
+ONLY = (10, 0.9)
+ONLY_HINTED = (8, 0.8)
 # Each formula in the model's letters, and how many letters may differ. Ayah 16:98 differs from
 # the isti'adha by five, so three keeps the two apart.
 FORMULAS = [("اعوذباللهمنالشيطنالرجيم", 3), ("صدقاللهالعظيم", 2)]
@@ -40,6 +45,11 @@ BEHIND_LETTERS = 300  # and how far before its end, for a reciter who went back
 MARGIN_LETTERS = 100  # text offered to the alignment on each side of where a piece was located
 OVERLAP_S = 4.0  # each piece is aligned together with this much of its neighbours
 OTHER_COST = 3.0
+TIED_SCORE = 0.8  # a piece matching several places this well is reported as one of them
+# A word at either end of the recording is dropped if it was heard more faintly than this
+# and takes up no more than this many frames beyond one for each of its letters.
+END_CONFIDENCE = 0.2
+END_SPARE_FRAMES = 2
 AGREE_FRAMES = 3  # two alignments agree on a word if they put its middle this close
 SILENT = -30.0  # log-probability given to every letter where a formula was hidden
 
@@ -63,6 +73,7 @@ class Piece:
     located: Located | None
     place: Location | None  # where the piece was placed by its letters, if it was
     words: int  # words found in it
+    could_be: list[Location]  # with no words found: the places its letters fit equally well
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +114,7 @@ def _formulas(letters: str, frames: np.ndarray) -> list[tuple[int, int]]:
     found = []
     for formula, allowed in FORMULAS:
         text, offset = letters, 0
-        while len(text) >= len(formula):
+        while len(text) >= len(formula) - allowed:
             hit = edlib.align(formula, text, mode="HW", task="locations", k=allowed)
             if hit["editDistance"] < 0:
                 break
@@ -113,7 +124,9 @@ def _formulas(letters: str, frames: np.ndarray) -> list[tuple[int, int]]:
     return found
 
 
-def _settle(letters: list[str], located: list[Located | None], locator: Locator) -> list[Location | None]:
+def _settle(
+    letters: list[str], located: list[Located | None], locator: Locator, within: tuple[int, int] | None = None
+) -> list[Location | None]:
     """Choose one location per piece.
 
     Recitation mostly carries on from where it was, so each piece is looked for first just
@@ -121,9 +134,12 @@ def _settle(letters: list[str], located: list[Located | None], locator: Locator)
     the whole Quran and does so convincingly: very well, or clearly better than anywhere
     else, or in step with a neighbour that does the same. A weak lone match is usually a
     stretch of something that is not Quran which happens to resemble a verse.
+
+    `within` is the span of the text the caller said the recording is from, if any.
     """
     n = len(located)
     places: list[Location | None] = [None] * n
+    only_letters, only_score = ONLY_HINTED if within is not None else ONLY
 
     def fair(i: int) -> Location | None:
         loc = located[i]
@@ -136,9 +152,12 @@ def _settle(letters: list[str], located: list[Located | None], locator: Locator)
         """Convincing with no help from its neighbours. A handful of letters can match
         anything, so it must be long enough."""
         loc = located[i]
-        if fair(i) is None or len(letters[i]) < ALONE_LETTERS:
+        if fair(i) is None:
             return None
         clear = loc.runner_up is None or loc.score - loc.runner_up >= CLEAR_MARGIN
+        if len(letters[i]) < ALONE_LETTERS:
+            whole_recording = n == 1 and len(letters[i]) >= only_letters and loc.score >= only_score and clear
+            return loc.locations[0] if whole_recording else None
         return loc.locations[0] if loc.score >= STRONG_SCORE or (loc.score >= SURE_SCORE and clear) or (
             clear and loc.score - (loc.runner_up or 0.0) >= 2 * CLEAR_MARGIN
         ) else None  # fmt: skip
@@ -147,6 +166,8 @@ def _settle(letters: list[str], located: list[Located | None], locator: Locator)
         return a.letter_end - BEHIND_LETTERS <= b.letter_start <= a.letter_end + AHEAD_LETTERS
 
     def near(i: int, lo: int, hi: int) -> Location | None:
+        if within is not None:
+            lo, hi = max(lo, within[0]), min(hi, within[1] + 1)
         local = locator.locate(letters[i], (lo, hi))
         if local is None or local.score < MIN_SCORE:
             return None
@@ -257,16 +278,48 @@ def _drop_strays(al: Aligned, corpus: Corpus) -> Aligned:
     joined = np.zeros(n, dtype=bool)
     joined[1:] |= step
     joined[:-1] |= step
-    if joined.all():
-        return al
-    keep = joined
+    return al if joined.all() else _kept(al, joined)
+
+
+def _drop_faint_ends(al: Aligned) -> Aligned:
+    """Drop a first or last word that was barely heard and has no room to have been said.
+
+    The alignment may start and stop at any word, so a word at either end of the recording
+    is held up by nothing but its own letters. A stray sound there, such as a last syllable
+    marked twice, is cheaply explained as one more word squeezed in at a frame a letter.
+    A word really said at an end can be heard as faintly, when it is drawn out and sung, but
+    it then takes many frames; and a quick word is heard far better than this.
+    """
+    def invented(i: int) -> bool:
+        squeezed = al.last[i] - al.first[i] + 1 <= len(al.letters[i]) + END_SPARE_FRAMES
+        return bool(al.confidence[i] < END_CONFIDENCE and squeezed)
+
+    keep = np.ones(al.words.shape[0], dtype=bool)
+    lo, hi = 0, keep.shape[0] - 1
+    while lo <= hi and invented(lo):
+        keep[lo] = False
+        lo += 1
+    while hi > lo and invented(hi):
+        keep[hi] = False
+        hi -= 1
+    return al if keep.all() else _kept(al, keep)
+
+
+def _kept(al: Aligned, keep: np.ndarray) -> Aligned:
     return Aligned(
         al.words[keep], al.first[keep], al.last[keep], al.second[keep], al.penult[keep], al.whole[keep],
         al.restart[keep], al.confidence[keep], al.letters[keep], al.score,
     )  # fmt: skip
 
 
-def transcribe(wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Locator) -> Transcript:
+def transcribe(
+    wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Locator,
+    *, within: tuple[int, int] | None = None,
+) -> Transcript:  # fmt: skip
+    """Timed words for a whole recording. `within` is an inclusive span of `corpus.letters`
+    (see `Corpus.span`) for a caller who knows which surah or ayahs are recited: nothing is
+    then looked for outside it, which settles phrases that occur in several surahs and lets
+    a short clip be placed on less evidence."""
     log_probs = acoustic.log_probs_windowed(wave)
     greedy = acoustic.greedy(log_probs)
     spoken = _formulas(greedy.letters, greedy.frames)
@@ -282,8 +335,24 @@ def transcribe(wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Lo
     for start, end in spans:
         inside = (greedy.frames >= start / FRAME_S) & (greedy.frames < end / FRAME_S)
         letters.append("".join(c for c, keep in zip(greedy.letters, inside) if keep))
-    located = [locator.locate(text) for text in letters]
-    places = _settle(letters, located, locator)
+    search = (within[0], within[1] + 1) if within is not None else None
+    located = [locator.locate(text, search) for text in letters]
+    places = _settle(letters, located, locator, within)
+    for k, place in enumerate(places):
+        # A piece that is one formula and nothing else, said too unclearly to be caught above
+        # or only in part: most of the isti'adha also closes an ayah (16:98), and the piece
+        # would be placed there. If its letters sit inside a formula at least as well as they
+        # sit anywhere in the Quran, it is the formula.
+        if place is None or located[k] is None or not letters[k]:
+            continue
+        inside = max(
+            1 - edlib.align(letters[k], formula, mode="HW", task="distance")["editDistance"] / len(letters[k])
+            for formula, _ in FORMULAS
+        )
+        if inside >= located[k].score:
+            mine = greedy.frames[(greedy.frames >= spans[k][0] / FRAME_S) & (greedy.frames < spans[k][1] / FRAME_S)]
+            spoken.append((int(mine[0]), int(mine[-1])))
+            places[k] = None
 
     aligned: list[tuple[int, Aligned, int, int]] = []  # piece, its words in recording frames, its own frames
     found_words = [0] * len(spans)
@@ -306,6 +375,10 @@ def transcribe(wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Lo
         own1 = int(end / FRAME_S) if k + 1 < len(spans) else log_probs.shape[0]
         f0, f1 = max(own0 - overlap, 0), min(own1 + overlap, log_probs.shape[0])
         a, b = max(a, 0), min(b, len(corpus.letters) - 1)
+        if within is not None:
+            a, b = max(a, within[0]), min(b, within[1])
+            if a > b:
+                continue
         # Widen to whole words, so the alignment never starts or stops inside one.
         while a > 0 and corpus.letter_word[a - 1] == corpus.letter_word[a]:
             a -= 1
@@ -322,12 +395,13 @@ def transcribe(wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Lo
         if (k == 0 or found_words[k - 1] == 0) and _goes_back_past_its_start(part):
             # Nothing was recited before this piece, so there was nothing there to go back
             # to. Two ayahs that open alike do this: the opening is read as the later one,
-            # then a jump back joins the earlier one, which is the one being recited. If the
-            # same sound can be read straight through with no word lost, it is.
+            # then a jump back joins the earlier one, which is the one being recited. So does
+            # an unclear isti'adha: its sounds are read as some short word further on, said
+            # twice, before a jump back to where the recitation starts.
             straight = align(
                 log_probs[f0:f1], corpus, a, b, free_ends=True, other_cost=OTHER_COST, from_the_start=True
             )
-            if straight is not None and straight.words.shape[0] >= part.words.shape[0]:
+            if straight is not None:
                 part = straight
         part = Aligned(
             part.words, part.first + f0, part.last + f0, part.second + f0, part.penult + f0, part.whole,
@@ -359,13 +433,18 @@ def transcribe(wave: np.ndarray, acoustic: Acoustic, corpus: Corpus, locator: Lo
             part.whole[lo:hi], restart, part.confidence[lo:hi], part.letters[lo:hi], part.score,
         ))  # fmt: skip
     said = [(a * FRAME_S, (b + 1) * FRAME_S) for a, b in spoken]
-    pieces = [Piece(s, e, loc, place, n) for (s, e), loc, place, n in zip(spans, located, places, found_words)]
+    pieces = [
+        Piece(s, e, loc, place, n, loc.locations if not n and loc and len(loc.locations) > 1 and loc.score >= TIED_SCORE else [])
+        for (s, e), loc, place, n in zip(spans, located, places, found_words)
+    ]  # fmt: skip
     if not parts:
         return Transcript([], pieces, said)
     whole = Aligned(*(np.concatenate([getattr(p, name) for p in parts]) for name in (
         "words", "first", "last", "second", "penult", "whole", "restart", "confidence", "letters",
     )), score=float(np.mean([p.score for p in parts])))  # fmt: skip
-    whole = _drop_strays(whole, corpus)
+    whole = _drop_faint_ends(_drop_strays(whole, corpus))
+    if whole.words.shape[0] == 0:
+        return Transcript([], pieces, said)
     starts, ends = snapped(wave, whole, corpus)
     words = []
     previous = None

@@ -17,7 +17,6 @@
   --accent-soft: #d9efe6;
   --warn: #b7791f;
   --warn-soft: #fbefd6;
-  --top: 46px;
   --t-madd2: #a16207;
   --t-madd246: #c2410c;
   --t-madd45: #dc2626;
@@ -28,6 +27,8 @@
   --t-merge: #64748b;
   --t-qalqalah: #1d4ed8;
   --t-silent: #a8a29e;
+  --quran: "KFGQPC Hafs", "Geeza Pro", serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
   font: 14px/1.45 system-ui, sans-serif;
 }
 
@@ -59,13 +60,31 @@
   box-sizing: border-box;
 }
 
+/* The window does not scroll. Each part has its own room and the text scrolls inside its
+   own, so nothing above or below it can push it up and down while a recitation plays. */
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
   margin: 0;
+  overflow: hidden;
   background: var(--bg);
   color: var(--ink);
 }
 
-.note {
+button {
+  font: inherit;
+  color: inherit;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.empty {
   margin: 3rem auto;
   max-width: 34rem;
   color: var(--muted);
@@ -73,162 +92,310 @@ body {
 }
 
 code {
-  font: 12px ui-monospace, monospace;
+  font: 12px var(--mono);
   background: var(--line);
   padding: 0.1em 0.4em;
   border-radius: 4px;
 }
 
-.top {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  height: var(--top);
-  padding: 0 1.25rem;
-  border-bottom: 1px solid var(--line);
+kbd {
+  padding: 0 0.3em;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font: 11px var(--mono);
+}
+
+.app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+}
+
+.app.with-library {
+  grid-template-columns: 17.5rem minmax(0, 1fr);
+}
+
+/* The recordings. */
+.library {
+  display: none;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
   background: var(--panel);
 }
 
-.top h1 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 650;
+.with-library .library {
+  display: flex;
 }
 
-.top select {
-  flex: 1;
-  min-width: 0;
-  max-width: 40rem;
-  font: inherit;
-  padding: 0.3rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: inherit;
+.library header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0.9rem 1rem 0.5rem;
+}
+
+.library h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 .live {
-  margin-left: auto;
   color: var(--muted);
+  font-size: 12px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .live i {
   display: inline-block;
-  width: 0.55em;
-  height: 0.55em;
+  width: 0.5em;
+  height: 0.5em;
   margin-right: 0.3em;
   border-radius: 50%;
   background: var(--accent);
 }
 
-.bar {
-  position: sticky;
-  top: var(--top);
-  z-index: 1;
+.library input {
+  margin: 0 0.75rem 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+}
+
+.library nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 0.5rem 1rem;
+}
+
+.library h2 {
+  margin: 0.9rem 0.5rem 0.3rem;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.library h2 small {
+  font-weight: 400;
+}
+
+.library nav button {
   display: grid;
-  gap: 0.5rem;
-  padding: 0.75rem 1.25rem;
+  width: 100%;
+  gap: 0.05rem;
+  padding: 0.4rem 0.5rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library nav button:hover {
+  background: var(--bg);
+}
+
+.library nav button.on {
+  background: var(--accent-soft);
+}
+
+.library nav button b {
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library nav button span {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.library nav button.nothing b {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* One recording: what it is, its text beside the lists, and the player at the foot. */
+.work {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: 3.6rem;
+  padding: 0 1rem;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 
-.bar audio {
-  width: 100%;
-  height: 36px;
-}
-
-.timeline {
-  position: relative;
-  height: 18px;
-  border-radius: 4px;
-  background: var(--line);
+.icon {
+  display: grid;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: none;
   cursor: pointer;
+}
+
+.icon:hover {
+  background: var(--bg);
+}
+
+.icon svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: var(--muted);
+}
+
+.title {
+  flex: 0 1 auto;
+  min-width: 8rem;
+}
+
+.title h2,
+.title p {
+  margin: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.band {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
+.title h2 {
+  font-size: 15px;
+  font-weight: 650;
 }
 
-.band.odd {
-  background: color-mix(in srgb, var(--accent) 85%, transparent);
-}
-
-.band.repeat {
-  background: var(--warn);
-}
-
-.band.basmala {
-  background: var(--muted);
-}
-
-.head {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--ink);
-}
-
-.facts,
-.now-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 1.25rem;
+.title p {
   color: var(--muted);
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
 
-.facts b {
-  color: var(--ink);
-  font-weight: 600;
+/* Facts that do not fit in a narrow window drop out of sight a whole one at a time. */
+.facts {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+  height: 2.3rem;
+  margin: 0;
+  overflow: hidden;
+  justify-content: flex-end;
 }
 
-.facts label {
-  margin-left: auto;
+.facts div {
+  display: grid;
+  height: 2.3rem;
+  align-content: center;
+}
+
+.facts dt {
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.switches {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.9rem;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.switches label,
+.switch {
   cursor: pointer;
 }
 
-.now-line {
-  min-height: 2.4rem;
+.switches b {
   color: var(--ink);
 }
 
-.now-line .ref {
-  font: 600 13px ui-monospace, monospace;
-  color: var(--accent);
+.middle {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 0;
 }
 
-.now-line .ar {
-  font: 26px/1.5 "KFGQPC Hafs", "Geeza Pro", serif;
+/* The text. */
+.reader {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem 1.5rem 4rem;
+  scrollbar-gutter: stable;
 }
 
-.muted {
+.reader > * {
+  max-width: 58rem;
+  margin-inline: auto;
+}
+
+.surah {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1.4rem;
+  margin-bottom: 0.2rem;
   color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
-.text {
-  max-width: 62rem;
-  margin: 0 auto;
-  padding: 1rem 1.25rem 6rem;
+.surah::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.surah span {
+  padding: 0 0.5em;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-family: var(--mono);
+  letter-spacing: 0;
 }
 
 .ayah {
   display: grid;
-  grid-template-columns: 6.5rem 1fr;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
-  padding: 0.35rem 0;
+  padding: 0.35rem 0 0.6rem; /* room under the last line for a tie between two words */
   border-bottom: 1px solid var(--line);
 }
 
@@ -245,8 +412,7 @@ code {
   border: 0;
   border-radius: 6px;
   background: none;
-  color: var(--ink);
-  font: 600 13px ui-monospace, monospace;
+  font: 600 13px var(--mono);
   text-align: left;
   cursor: pointer;
 }
@@ -258,6 +424,13 @@ code {
 .ayah .ref small {
   color: var(--muted);
   font-weight: 400;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.ayah .ref small.missing {
+  color: var(--warn);
+  white-space: normal;
 }
 
 .ayah .ref em {
@@ -267,7 +440,7 @@ code {
 
 .ayah p {
   margin: 0;
-  font: 30px/2.2 "KFGQPC Hafs", "Geeza Pro", serif;
+  font: 30px/2.3 var(--quran);
 }
 
 .word {
@@ -293,133 +466,688 @@ code {
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
-.gap {
-  margin: 0.5rem 0;
-  padding: 0.25rem 0;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
-  border-bottom: 1px dashed var(--line);
-}
-
-/* Tajweed: one colour per kind of rule, on the letters it governs. */
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.15rem 1rem;
-  color: var(--muted);
-  font-size: 12.5px;
-}
-
-.legend label {
-  cursor: pointer;
-}
-
-.legend span,
-.now-line [class^="t-"] {
-  font-weight: 600;
-}
-
-.legend .t-madd2,
-.now-line .t-madd2,
-.tajweed .t-madd2 {
-  color: var(--t-madd2);
-}
-
-.legend .t-madd246,
-.now-line .t-madd246,
-.tajweed .t-madd246 {
-  color: var(--t-madd246);
-}
-
-.legend .t-madd45,
-.now-line .t-madd45,
-.tajweed .t-madd45 {
-  color: var(--t-madd45);
-}
-
-.legend .t-madd6,
-.now-line .t-madd6,
-.tajweed .t-madd6 {
-  color: var(--t-madd6);
-}
-
-.legend .t-ghunnah,
-.now-line .t-ghunnah,
-.tajweed .t-ghunnah {
-  color: var(--t-ghunnah);
-}
-
-.legend .t-ikhfa,
-.now-line .t-ikhfa,
-.tajweed .t-ikhfa {
-  color: var(--t-ikhfa);
-}
-
-.legend .t-idgham,
-.now-line .t-idgham,
-.tajweed .t-idgham {
-  color: var(--t-idgham);
-}
-
-.legend .t-merge,
-.now-line .t-merge,
-.tajweed .t-merge {
-  color: var(--t-merge);
-}
-
-.legend .t-qalqalah,
-.now-line .t-qalqalah,
-.tajweed .t-qalqalah {
-  color: var(--t-qalqalah);
-}
-
-.legend .t-silent,
-.now-line .t-silent,
-.tajweed .t-silent {
-  color: var(--t-silent);
-}
-
-.now-line .letter {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.6rem;
-  padding-left: 1.25rem;
-  border-left: 1px solid var(--line);
-}
-
 /* The letter sounding now. Only colour and background: a box or padding here would break the
-   word's joined script. */
+   word's joined script. The script runs right to left, so the letter fills from its right. */
 .word .on {
   --strong: color-mix(in srgb, var(--accent) 55%, transparent);
   --soft: color-mix(in srgb, var(--accent) 18%, transparent);
-  /* The script runs right to left, so the letter fills from its right edge. */
   background: linear-gradient(to left, var(--strong) var(--through, 0%), var(--soft) var(--through, 0%));
   border-radius: 3px;
 }
 
-.held {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.45rem;
+/* Two words that share a sound are tied under the space between them. The tie hangs clear of
+   the script: in this typeface a letter's tail or a mark under it reaches 0.59 em below the
+   line at most (measured over a whole surah), and the tie begins at 0.64. */
+.tie {
+  position: relative;
+  display: inline-block;
+  width: 0.28em;
+  height: 1em;
+  color: var(--muted);
 }
 
-.held b {
-  font-weight: 650;
+.tie::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -0.84em;
+  width: 0.95em;
+  height: 0.2em;
+  border: 1.5px solid currentColor;
+  border-top: 0;
+  border-radius: 0 0 1em 1em;
+  transform: translateX(-50%);
+}
+
+.tie.rough::after {
+  border-style: dashed;
+}
+
+.tie.on::after {
+  border-width: 3px;
+  filter: saturate(1.4);
+}
+
+/* A pause inside an ayah: how long, in seconds. */
+.pause {
+  display: inline-block;
+  padding: 0 0.3em;
+  border-radius: 999px;
+  background: var(--line);
+  color: var(--muted);
+  font: 10px/1.6 var(--mono);
+  vertical-align: middle;
+}
+
+.note {
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+  padding: 0.3rem 0;
+  border-bottom: 1px dashed var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.note.undecided {
+  color: var(--warn);
+}
+
+/* Tajweed: one colour per kind of rule, wherever a letter or the name of a rule is shown. */
+.tajweed .t-madd2,
+.rule.t-madd2,
+.what.t-madd2 {
+  color: var(--t-madd2);
+}
+
+.tajweed .t-madd246,
+.rule.t-madd246,
+.what.t-madd246 {
+  color: var(--t-madd246);
+}
+
+.tajweed .t-madd45,
+.rule.t-madd45,
+.what.t-madd45 {
+  color: var(--t-madd45);
+}
+
+.tajweed .t-madd6,
+.rule.t-madd6,
+.what.t-madd6 {
+  color: var(--t-madd6);
+}
+
+.tajweed .t-ghunnah,
+.rule.t-ghunnah,
+.what.t-ghunnah {
+  color: var(--t-ghunnah);
+}
+
+.tajweed .t-ikhfa,
+.rule.t-ikhfa,
+.what.t-ikhfa {
+  color: var(--t-ikhfa);
+}
+
+.tajweed .t-idgham,
+.rule.t-idgham,
+.what.t-idgham {
+  color: var(--t-idgham);
+}
+
+.tajweed .t-merge,
+.rule.t-merge,
+.what.t-merge {
+  color: var(--t-merge);
+}
+
+.tajweed .t-qalqalah,
+.rule.t-qalqalah,
+.what.t-qalqalah {
+  color: var(--t-qalqalah);
+}
+
+.tajweed .t-silent,
+.rule.t-silent,
+.what.t-silent {
+  color: var(--t-silent);
+}
+
+/* The lists beside the text. */
+.side {
+  display: flex;
+  flex-direction: column;
+  width: 23rem;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.tabs {
+  display: flex;
+  flex: none;
+  gap: 1.1rem;
+  padding: 0 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs button {
+  padding: 0.7rem 0 0.55rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.tabs button.on {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.tabs small {
+  font-weight: 400;
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 0.5rem 1rem;
+}
+
+.about {
+  margin: 0.75rem 0.5rem;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.row {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.2rem 0.5rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--bg);
+}
+
+.row.on {
+  background: var(--accent-soft);
+}
+
+.row .at {
+  color: var(--muted);
+  font: 11.5px var(--mono);
+}
+
+.row .how {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.row .what {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.row.join {
+  grid-template-columns: 3.3rem minmax(0, 1fr) auto;
+  grid-template-areas: "at pair pair" "at what how";
+  row-gap: 0;
+}
+
+.row.join .at {
+  grid-area: at;
+}
+
+.row.join .pair {
+  grid-area: pair;
+  overflow: hidden;
+  font: 22px/1.7 var(--quran);
+  white-space: nowrap;
+}
+
+.row.join .what {
+  grid-area: what;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row.join .how {
+  grid-area: how;
+}
+
+.row.check {
+  grid-template-columns: 3.3rem auto minmax(0, 1fr) auto;
+  padding-block: 0.35rem;
+}
+
+.row.check .text {
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kind {
+  padding: 0 0.5em;
+  border-radius: 999px;
+  background: var(--line);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.kind.went-back,
+.kind.unsure,
+.kind.undecided,
+.kind.not-heard {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.2rem 3rem 4.6rem;
+  gap: 0.6rem;
+  padding: 0.3rem 0.5rem;
+}
+
+.table .th {
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.table .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.num {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* The player. */
+.dock {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.6rem 1rem 0.7rem;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+/* The line being recited, to scale, read right to left: words, their letters, a bar under two
+   words for a sound they share, and the sound beneath. */
+.lane {
+  position: relative;
+  height: 132px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bg);
+  cursor: pointer;
+  user-select: none;
+}
+
+.lane-note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.lane-word {
+  position: absolute;
+  top: 0;
+  height: 40px;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  color: color-mix(in srgb, var(--ink) 70%, transparent);
+  font: 23px/40px var(--quran);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.lane-word.unsure {
+  text-decoration: underline dotted var(--warn);
+  text-underline-offset: 0.3em;
+}
+
+.lane-word.repeat {
+  box-shadow: inset 0 3px var(--warn);
+}
+
+.lane-word.now {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.lane-letter {
+  position: absolute;
+  top: 42px;
+  height: 30px;
+  overflow: hidden;
+  border-right: 1.5px solid var(--bg);
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  color: var(--muted);
+  font: 19px/30px var(--quran);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.lane-letter.on {
+  background: color-mix(in srgb, currentColor 42%, transparent);
+}
+
+.lane-tie {
+  position: absolute;
+  top: 75px;
+  height: 6px;
+  border-radius: 3px;
+  background: currentColor;
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+.lane-tie.rough {
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px);
+}
+
+.lane-tie.on {
+  opacity: 1;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 30%, transparent);
+}
+
+.lane-sound {
+  position: absolute;
+  inset: auto 0 12px 0;
+  height: 34px;
+  background: linear-gradient(to left, var(--accent) var(--heard), color-mix(in srgb, var(--muted) 45%, transparent) var(--heard));
+  mask-size: 100% 100%;
+  -webkit-mask-size: 100% 100%;
+}
+
+/* Whole seconds, along the foot. */
+.lane-second {
+  position: absolute;
+  bottom: 0;
+  padding-right: 3px;
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+  font: 9.5px/11px var(--mono);
+  pointer-events: none;
+}
+
+.lane-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-right: -1px;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+/* One line, one height, whatever it says. */
+.readout {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  height: 2.3rem;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.readout > * {
+  flex: none;
+}
+
+.readout .ref {
+  color: var(--accent);
+  font: 600 13px var(--mono);
+}
+
+.readout .ar {
+  font: 24px/1.5 var(--quran);
+}
+
+.readout .ar.small {
+  font-size: 19px;
+}
+
+.readout .sounding {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  overflow: hidden;
+  padding-left: 0.9rem;
+  border-left: 1px solid var(--line);
+}
+
+.readout .sounding > * {
+  flex: none;
+}
+
+.readout .rule {
+  flex: 0 1 auto;
+  min-width: 2rem;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
 }
 
 .meter {
-  align-self: center;
-  width: 5rem;
+  width: 4.5rem;
   height: 6px;
+  overflow: hidden;
   border-radius: 3px;
   background: var(--line);
-  overflow: hidden;
 }
 
 .meter i {
   display: block;
   height: 100%;
   background: var(--accent);
+}
+
+.zoom {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.zoom button,
+.rate {
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.zoom button.on {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.buttons {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.buttons button {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+.buttons button:hover {
+  background: var(--bg);
+}
+
+.buttons svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: var(--ink);
+}
+
+.buttons .play {
+  width: 2.5rem;
+  height: 2.5rem;
+  background: var(--accent);
+}
+
+.buttons .play:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--ink));
+}
+
+.buttons .play svg {
+  width: 1.35rem;
+  height: 1.35rem;
+  fill: var(--panel);
+}
+
+.clock {
+  flex: none;
+  min-width: 3.6rem;
+  font: 12.5px var(--mono);
+}
+
+.rate {
+  flex: none;
+  min-width: 3.1rem;
+}
+
+.switch {
+  flex: none;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* The whole recording as bars of sound. */
+.scrub {
+  position: relative;
+  flex: 1;
+  height: 40px;
+  min-width: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.scrub canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* What has not been played yet is fainter. */
+.scrub-ahead {
+  position: absolute;
+  inset: 0 0 0 auto;
+  right: 0;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+  pointer-events: none;
+}
+
+.scrub-head {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+.scrub-doubt {
+  position: absolute;
+  bottom: -3px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--warn);
+  pointer-events: none;
+}
+
+.scrub-tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  z-index: 2;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 12px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.scrub-tip.right {
+  transform: translateX(-100%);
+}
+
+.scrub-tip.left {
+  transform: none;
+}
+
+.dock audio {
+  display: none;
+}
+
+/* A narrow window: the recordings and the lists lie over the text instead of beside it. */
+@media (max-width: 999px) {
+  .app.with-library {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .library {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 5;
+    width: 17.5rem;
+    box-shadow: 0 0 40px rgb(0 0 0 / 25%);
+  }
+
+  .side {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 3;
+    width: min(23rem, 92%);
+    box-shadow: 0 0 40px rgb(0 0 0 / 20%);
+  }
+
+  .facts {
+    display: none;
+  }
+
+  .ayah {
+    grid-template-columns: 4.6rem minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  .ayah p {
+    font-size: 26px;
+  }
 }

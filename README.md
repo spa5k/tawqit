@@ -19,6 +19,17 @@ uv run python tools/fetch_data.py     # model, Quran text and tajweed rules into
 uv run tawqit path/to/recitation.mp3  # writes data/demo/<name>.json
 ```
 
+If you know where a recording is from, say so and nothing is looked for anywhere else:
+
+```sh
+uv run tawqit --surah 1 clip.wav
+uv run tawqit --surah 2 --ayahs 255 clip.wav   # or a range: --ayahs 1-5
+```
+
+A clip of a few words often fits several places in the Quran ("ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ"
+is in six surahs). With no hint such a clip is given no words; the places it fits equally well
+are listed in the result as `could_be`.
+
 To look at the result:
 
 ```sh
@@ -27,7 +38,33 @@ pnpm --dir demo dev
 ```
 
 The page plays the audio with the word and letter being recited highlighted, tajweed rules
-coloured, repeats marked, and it reloads its data whenever `tawqit` rewrites a file.
+coloured, repeats and pauses marked, and it reloads its data whenever `tawqit` rewrites a file.
+It has the recordings on the left, the text in the middle, and the player at the foot. Above
+the controls the line being recited is drawn to scale, right to left like the text: each word
+as wide as it lasted, its letters under it, and the sound beneath. Beside the text are three
+lists to go through a recording by: the sounds two words share, the places worth checking by
+ear, and how long each tajweed rule was held for.
+
+### Sounds that two words share
+
+Recited without a pause between them, two words often meet in one sound: a noon or a tanween
+merged into the next word's first letter or hidden before it, a meem meeting a meem or a ba, a
+long vowel drawn out because a hamza follows. Word and letter times have to cut such a sound
+somewhere, so each result also lists them as `joins`:
+
+```json
+{"words": [47, 48], "rule": "idghaam_ghunnah", "from": [1], "into": [0],
+ "start": 43.32, "end": 43.68, "sound": "nasal", "fine": true}
+```
+
+`words` are the two words, `from` and `into` the letters of each that take part, `start` and
+`end` when the shared sound was heard. `fine` says the phone-level aligner heard it; without
+that the time is a rough one taken from the letter times. On the page the two words are tied
+under the space between them, and the letters of both light up together.
+
+In the 39 recordings here there are 1,665 joins, about one for every seven words, and 1,253 of
+them were heard by the aligner. An ayah's last word read on into the next ayah is not covered:
+the rules marked on the text assume a stop there.
 
 ### Finer timing (optional)
 
@@ -51,7 +88,8 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
    8-second windows.
 2. **Locate.** The recognised letters are searched for in the whole Quran, about 325,000 letters,
    by edit distance. The recording is cut at silences and each piece placed; neighbours settle
-   pieces that match several places or none.
+   pieces that match several places or none. A clip too short to have neighbours is placed
+   only if nearly every letter matches one place and no other.
 3. **Align.** Each piece is fitted to the text around its place, free to start and stop at any
    word and to jump back to an earlier word.
 4. **Time.** Word edges next to a pause are moved to the edges of the silence. Other word starts
@@ -80,13 +118,17 @@ them.
 On 6,828 phone clips by about 1,290 learners who are not Arabic speakers (a public
 crowdsourced set, mostly one ayah of al-Fatiha or of a short surah per clip):
 
-- Of the clips a person judged to be the prompted ayah, the letter search alone puts 93–96% on
-  that ayah (ties counted), whether the reading was judged correct or not.
-- The engine reports words only when a clip has 25 letters or more: 90% of those with 40 or
-  more, 9 of the 13 with 25 to 39, and none of the shorter ones, which are most of the set.
-  It never placed one elsewhere.
+- Of the 808 clips a person judged to be the prompted ayah, with no hint the engine reports the
+  prompted words for 52% and for another 30% offers the prompt among places that fit equally
+  well. It placed none anywhere else.
+- Told the surah, it reports the prompted words for 79% (83% of readings judged correct, 75% of
+  those judged wrong) and offers the prompt as a choice for another 11%; most of those are
+  "ٱلرَّحْمَٰنِ ٱلرَّحِيمِ", which is in two ayahs of al-Fatiha.
 - Of 1,640 clips that should hold no Quran (an isti'adha, the adhan, the tashahhud, clips judged
-  unrelated), it reported words in 57, and the nine looked at do hold the ayahs it reported.
+  unrelated), it reported words in 60. Going by the letters the model heard, most are people
+  reciting al-Fatiha in answer to another prompt. Four are wrong: an isti'adha placed in 16:98,
+  whose last words it shares; a phrase of the salawat one letter away from 11:73, twice; and
+  an ayah of al-Fatiha placed in 40:65, where the same words occur.
 
 Each number comes from a script under `experiments/`.
 
@@ -99,6 +141,10 @@ Each number comes from a script under `experiments/`.
   like sounds meet (a vowel into a nasal, say) nothing here can check it.
 - **Tajweed.** The colours are the rules the text calls for. Held lengths are measured, but
   the "count" they are expressed in is estimated from the reciter's own natural madds.
+- **Where a shared sound divides.** A noon merged into the next word is one sound in two
+  words. The phone-level aligner gives nearly all of it to the second word; the engine's own
+  boundary falls late in it, at 88% of the way through at the median. Neither is checked, so
+  word edges there are left as they were and the sound is listed in `joins` instead.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
 
@@ -113,7 +159,7 @@ plays that. Anyone using the timings with the original files needs to check this
 
 ## Layout
 
-- `src/tawqit/` — the engine: `acoustic`, `locate`, `align`, `timing`, `track`, `letters`, `cli`.
+- `src/tawqit/` — the engine: `acoustic`, `locate`, `align`, `timing`, `track`, `letters`, `joins`, `cli`.
 - `experiments/` — one folder per experiment, each a script that reproduces its numbers.
 - `demo/` — the page (Vite, Solid 2).
 - `tools/fetch_data.py` — downloads what `data/` needs.

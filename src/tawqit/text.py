@@ -89,6 +89,21 @@ class Corpus:
             return None
         return int(owned[0]), int(owned[-1])
 
+    def span(self, surah: int, first_ayah: int | None = None, last_ayah: int | None = None) -> tuple[int, int]:
+        """The inclusive span of `letters` holding a surah, or the ayahs given of it, with the
+        basmala that opens the surah when the span starts at its first ayah."""
+        ayahs = sorted(a for s, a in self.ayah_words if s == surah)
+        if not ayahs:
+            raise ValueError(f"there is no surah {surah}")
+        first_ayah, last_ayah = first_ayah or ayahs[0], last_ayah or first_ayah or ayahs[-1]
+        if (surah, first_ayah) not in self.ayah_words or (surah, last_ayah) not in self.ayah_words or last_ayah < first_ayah:
+            raise ValueError(f"surah {surah} has no ayahs {first_ayah} to {last_ayah}")
+        start = int(np.flatnonzero(self.letter_word == self.ayah_words[(surah, first_ayah)][0])[0])
+        end = int(np.flatnonzero(self.letter_word == self.ayah_words[(surah, last_ayah)][1])[-1])
+        while start > 0 and self.letter_word[start - 1] == FILLER:
+            start -= 1
+        return start, end
+
     def ref(self, word_index: int) -> str:
         w = self.words[word_index]
         return f"{w.surah}:{w.ayah}:{w.index}"

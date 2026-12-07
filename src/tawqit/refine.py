@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import joins
 from .audio import SAMPLE_RATE
 from .letters import assign
 from .signal import BAND_HOP_S
@@ -41,10 +42,7 @@ BURST_RISE = 0.3  # a jump this large in sound activity within 30 ms
 # percentile (experiment 2).
 NEAR_EARLY_S = 0.15
 NEAR_LATE_S = 0.12
-MERGING = {
-    "idghaam_ghunnah", "idghaam_no_ghunnah", "idghaam_shafawi", "idghaam_mutajanisayn", "idghaam_mutaqaribayn",
-    "ikhfa", "ikhfa_shafawi", "iqlab",
-}  # fmt: skip
+MERGING = joins.MERGED | joins.HIDDEN
 NASAL = set("ںن۾م")
 # The short vowel that begins each long one, in the aligner's phones.
 SHORT_OF = {"ا": "َ", "ٲ": "َ", "ۥ": "ُ", "ۦ": "ِ"}
@@ -175,8 +173,39 @@ def _burst(activity: np.ndarray, lo: float, hi: float) -> float | None:
     return (a + at - 3) * BAND_HOP_S if rise[at] >= BURST_RISE else None
 
 
-def merge(words: list[dict], index: list[dict], aligned: dict, activity: np.ndarray | None = None) -> dict:
+def _shared(rule: str, first: list, second: list) -> tuple[float, float] | None:
+    """When the sound two words share was heard, from the phones of each; None if the phones
+    do not show it.
+
+    The aligner's dictionary writes such a sound in several ways. A merged noon may be left
+    out of the first word, with the second word's first sound doubled, or be written at the
+    end of the first word as the sound it turned into. A hidden noon or meem is a held nasal
+    at the end of the first word, and a drawn-out vowel a long one there.
+    """
+    if not first or not second:
+        return None
+    tail, head = first[-1], second[0]
+    held = tail[2].endswith("+")
+    if rule in joins.MERGED:
+        same = held and (tail[2][0] in NASAL or tail[2][0] == head[2][0])
+        return (tail[0] if same else head[0], head[1])
+    if rule in joins.HIDDEN:
+        return (tail[0], tail[1]) if held and tail[2][0] in NASAL else None
+    if not held or tail[2][0] not in SHORT_OF:
+        return None
+    begins = len(first) > 1 and first[-2][2] == SHORT_OF[tail[2][0]]
+    return (first[-2][0] if begins else tail[0], tail[1])
+
+
+def merge(
+    words: list[dict], index: list[dict], aligned: dict, activity: np.ndarray | None = None,
+    shared: dict[int, tuple[float, float]] | None = None,
+) -> dict:  # fmt: skip
     """Fold the aligner's answer into `words` in place; return counts of what happened.
+
+    `shared`, if given, is filled with when each sound that two words share was heard, by the
+    index of the first of the two (see joins.find). Word and letter times are not changed by
+    it: such a sound is still cut where the aligner cut it.
 
     A word the aligner timed gets `fine: true`, letter times from its phones, and for each
     letter `held`, how long its held sound lasted (None if it has none), and `sound`, whether
@@ -213,7 +242,8 @@ def merge(words: list[dict], index: list[dict], aligned: dict, activity: np.ndar
         # engine's stands. Where tajweed merges the two words into one held nasal sound, the
         # engine's marks fall anywhere inside it, and there the aligner is given more room:
         # back to the last sound before the nasal.
-        joins = []
+        said = [[p for p in phones if p[0] >= a - 1e-6 and p[1] <= b + 1e-6] for a, b in spans]
+        edges = []
         for k in range(1, len(members)):
             before, word = words[members[k - 1]], words[members[k]]
             wanted, heard = spans[k][0] + shift, word["coarse"][0]
@@ -224,8 +254,17 @@ def merge(words: list[dict], index: list[dict], aligned: dict, activity: np.ndar
             else:
                 earliest = heard - NEAR_EARLY_S
             near = earliest <= wanted <= heard + NEAR_LATE_S
-            joins.append(wanted if near else heard)
+            edges.append(wanted if near else heard)
             kept += not near
+            # A sound the two words share (joins.py). It is looked for only where the aligner's
+            # boundary is believed: where that slid, its phones on either side are no better.
+            # Nor where the aligner left a gap between the two, or the sound it names has a
+            # lull inside it: then it has taken a pause for part of a held sound.
+            together = near and shared is not None and spans[k][0] - spans[k - 1][1] <= joins.PAUSE_S
+            link = joins.link(before, word) if together else None
+            sound = link and _shared(link["rule"], said[k - 1], said[k])
+            if sound and (activity is None or _lull(activity, sound[0] + shift, sound[1] + shift, last=False) is None):
+                shared[members[k - 1]] = (sound[0] + shift, sound[1] + shift)
         for k, (i, (a, b)) in enumerate(zip(members, spans)):
             word = words[i]
             # The group's own two edges are next to a pause, where the engine is the better
@@ -236,19 +275,19 @@ def merge(words: list[dict], index: list[dict], aligned: dict, activity: np.ndar
             # the edge moves there. If the voice simply carries on (a long final madd, which
             # the aligner cuts short), it stays.
             if k:
-                word["start"] = round(joins[k - 1], 3)
+                word["start"] = round(edges[k - 1], 3)
             elif activity is not None and a + shift - word["start"] > EDGE_DOUBT_S:
                 word["start"] = round(_lull(activity, word["start"], a + shift + 0.1, last=True) or word["start"], 3)
             if k + 1 < len(members):
                 # The aligner may have found a short gap after the word; keep it, but never
                 # let the word run past where the next one starts.
-                word["end"] = round(max(min(b + shift, joins[k]), word["start"] + 0.02), 3)
+                word["end"] = round(max(min(b + shift, edges[k]), word["start"] + 0.02), 3)
             elif activity is not None and word["end"] - (b + shift) > EDGE_DOUBT_S:
                 found = _lull(activity, b + shift - 0.3, word["end"], last=False)
                 # No lull at all: another voice may have come straight in on top of the fade.
                 found = found or _burst(activity, b + shift - 0.15, min(b + shift + 0.6, word["end"]))
                 word["end"] = round(max(found or word["end"], word["start"] + 0.02), 3)
-            mine = [p for p in phones if p[0] >= a - 1e-6 and p[1] <= b + 1e-6]
+            mine = said[k]
             runs = _vowels_with_their_letters(assign(word["text"], [p[2] for p in mine]), mine)
             rules = word.get("rules") or []
             starts: list[float | None] = []

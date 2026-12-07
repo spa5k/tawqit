@@ -50,27 +50,33 @@ export const RULES = {
 export type Rule = keyof typeof RULES;
 export const countsFor = (rule: Rule): string | undefined => (RULES[rule] as { counts?: string }).counts;
 
-export const LEGEND: { group: string; label: string }[] = [
-  { group: "madd2", label: "madd 2" },
-  { group: "madd246", label: "madd 2/4/6" },
-  { group: "madd45", label: "madd 4–5" },
-  { group: "madd6", label: "madd 6" },
-  { group: "ghunnah", label: "ghunnah" },
-  { group: "ikhfa", label: "ikhfa, iqlab" },
-  { group: "idgham", label: "idgham with ghunnah" },
-  { group: "merge", label: "idgham without" },
-  { group: "qalqalah", label: "qalqalah" },
-  { group: "silent", label: "not sounded" },
-];
+/** A sound that two words recited without a pause share: a noon merged into the next word's
+ *  first letter or hidden before it, a long vowel drawn out before a hamza. */
+export type Join = {
+  words: [number, number]; // the two words, as indices into `words`
+  rule: Rule;
+  from: number[]; // the letters of the first word that take part
+  into: number[]; // and of the second
+  start: number;
+  end: number;
+  sound: "nasal" | "vowel" | null; // what is held, if anything is
+  fine: boolean; // heard by the phone-level aligner; otherwise the time is a rough one
+};
 
 export type Recording = {
   name: string;
+  title?: string | null;
   seconds: number;
   took: number;
   made: string;
-  pieces: { start: number; end: number; words: number }[];
+  // What the caller said the recording is from, if anything.
+  hint?: { surah: number; ayahs: [number, number] | null } | null;
+  // `could_be`: for a piece given no words, the places its letters fit equally well.
+  pieces: { start: number; end: number; words: number; could_be?: [string, string][] }[];
+  formulas?: [number, number][]; // where an isti'adha or a closing formula was said
   count_s?: number | null; // seconds per count for this reciter, from their natural madds
   words: Word[];
+  joins?: Join[];
 };
 
 export type Summary = {
@@ -114,6 +120,46 @@ export async function fetchRecording(name: string): Promise<Recording> {
   return recording;
 }
 export const audioUrl = (name: string) => `/api/audio/${encodeURIComponent(name)}`;
+
+const SURAHS = [
+  "al-Fatihah", "al-Baqarah", "Al Imran", "an-Nisa", "al-Ma'idah", "al-An'am", "al-A'raf", "al-Anfal", "at-Tawbah", "Yunus",
+  "Hud", "Yusuf", "ar-Ra'd", "Ibrahim", "al-Hijr", "an-Nahl", "al-Isra", "al-Kahf", "Maryam", "Ta-Ha",
+  "al-Anbiya", "al-Hajj", "al-Mu'minun", "an-Nur", "al-Furqan", "ash-Shu'ara", "an-Naml", "al-Qasas", "al-Ankabut", "ar-Rum",
+  "Luqman", "as-Sajdah", "al-Ahzab", "Saba", "Fatir", "Ya-Sin", "as-Saffat", "Sad", "az-Zumar", "Ghafir",
+  "Fussilat", "ash-Shura", "az-Zukhruf", "ad-Dukhan", "al-Jathiyah", "al-Ahqaf", "Muhammad", "al-Fath", "al-Hujurat", "Qaf",
+  "adh-Dhariyat", "at-Tur", "an-Najm", "al-Qamar", "ar-Rahman", "al-Waqi'ah", "al-Hadid", "al-Mujadilah", "al-Hashr", "al-Mumtahanah",
+  "as-Saff", "al-Jumu'ah", "al-Munafiqun", "at-Taghabun", "at-Talaq", "at-Tahrim", "al-Mulk", "al-Qalam", "al-Haqqah", "al-Ma'arij",
+  "Nuh", "al-Jinn", "al-Muzzammil", "al-Muddaththir", "al-Qiyamah", "al-Insan", "al-Mursalat", "an-Naba", "an-Nazi'at", "Abasa",
+  "at-Takwir", "al-Infitar", "al-Mutaffifin", "al-Inshiqaq", "al-Buruj", "at-Tariq", "al-A'la", "al-Ghashiyah", "al-Fajr", "al-Balad",
+  "ash-Shams", "al-Layl", "ad-Duha", "ash-Sharh", "at-Tin", "al-Alaq", "al-Qadr", "al-Bayyinah", "az-Zalzalah", "al-Adiyat",
+  "al-Qari'ah", "at-Takathur", "al-Asr", "al-Humazah", "al-Fil", "Quraysh", "al-Ma'un", "al-Kawthar", "al-Kafirun", "an-Nasr",
+  "al-Masad", "al-Ikhlas", "al-Falaq", "an-Nas",
+]; // prettier-ignore
+export const surahName = (surah: number) => SURAHS[surah - 1] ?? `surah ${surah}`;
+
+/** "al-Kahf 1–110" for a stretch given as "18:1" and "18:110". */
+export function rangeOf(first: string, last: string): string {
+  if (!first) return "no Quran found";
+  const [s1, a1] = first.split(":").map(Number);
+  const [s2, a2] = last.split(":").map(Number);
+  if (s1 !== s2) return `${surahName(s1)} ${a1} – ${surahName(s2)} ${a2}`;
+  return `${surahName(s1)} ${a1 === a2 ? a1 : `${a1}–${a2}`}`;
+}
+
+/** Where recordings come from, read off the folder each file was in. */
+const KINDS: [prefix: string, label: string][] = [
+  ["user_", "Yours"],
+  ["youtube_", "From YouTube"],
+  ["clips_", "Learners"],
+];
+export const kindOf = (name: string) => KINDS.find(([prefix]) => name.startsWith(prefix))?.[1] ?? "Reciters";
+
+/** A name to show for a recording that was given no title: its file name, tidied. */
+export function pretty(name: string): string {
+  const prefix = KINDS.find(([p]) => name.startsWith(p))?.[0] ?? "";
+  const bare = name.slice(prefix.length).replace(/_\d{3}$/, "").replace(/[_-]+/g, " ").trim();
+  return bare.charAt(0).toUpperCase() + bare.slice(1);
+}
 
 export function clock(seconds: number): string {
   const s = Math.max(seconds, 0);

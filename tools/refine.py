@@ -12,7 +12,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from tawqit import refine
+from tawqit import joins, refine
 from tawqit.audio import decode
 from tawqit.signal import activity
 from tawqit.text import Corpus
@@ -42,14 +42,19 @@ def merge() -> None:
     aligned = refine.load(WORK / "mfa.json")["files"]
     for path in sorted(DEMO.glob("*.json")):
         recording = refine.load(path)
-        if recording["name"] not in index:
-            continue
-        counts = refine.merge(recording["words"], index[recording["name"]], aligned, activity(decode(recording["audio"])))
-        recording["count_s"] = refine.count_unit(recording["words"])
+        shared: dict[int, tuple[float, float]] = {}
+        counts = {}
+        if recording["name"] in index:
+            sound = activity(decode(recording["audio"]))
+            counts = refine.merge(recording["words"], index[recording["name"]], aligned, sound, shared)
+            recording["count_s"] = refine.count_unit(recording["words"])
+        # A recording the aligner has not seen still gets its joins, timed roughly.
+        recording["joins"] = joins.find(recording["words"], shared)
+        counts["sounds shared by two words"] = len(recording["joins"])
         partial = path.with_name(f".{path.stem}.partial")
         partial.write_text(json.dumps(recording, ensure_ascii=False), encoding="utf-8")
         partial.replace(path)
-        print(f"{recording['name']}: {counts}, one count = {recording['count_s']} s")
+        print(f"{recording['name']}: {counts}, one count = {recording.get('count_s')} s")
 
 
 if __name__ == "__main__":
