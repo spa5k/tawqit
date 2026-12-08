@@ -83,7 +83,13 @@ class Transcript:
 
 
 def _cuts(wave: np.ndarray, letter_frames: np.ndarray) -> list[tuple[float, float]]:
-    """Cut the recording at silences into pieces no longer than about PIECE_S."""
+    """Cut the recording at silences into pieces no longer than about PIECE_S.
+
+    The last piece is left longer than that if what a cut would leave after it is too few
+    letters to be placed alone. One breath of al-Fatiha ended on a "daalleen" held for
+    eight seconds; cut off with the silence after it, those few letters were a piece that
+    nothing could place, and the word was lost.
+    """
     total = wave.shape[0] / SAMPLE_RATE
     runs = sounding(wave, min_gap_s=0.2, min_run_s=0.06)
     quiet = [(a[1] + b[0]) / 2 for a, b in zip(runs, runs[1:])]  # the middle of each silence
@@ -92,16 +98,18 @@ def _cuts(wave: np.ndarray, letter_frames: np.ndarray) -> list[tuple[float, floa
     while total - cuts[-1] > PIECE_S + MIN_PIECE_S:
         lo, hi = cuts[-1] + MIN_PIECE_S, cuts[-1] + PIECE_S
         inside = [q for q in quiet if lo <= q <= hi]
-        if inside:
-            cuts.append(inside[-1])
-            continue
-        # No silence found (noise, or one long breath): cut in the widest gap between letters.
         near = letter_s[(letter_s >= lo) & (letter_s <= hi)]
-        if near.size >= 2:
+        if inside:
+            cut = inside[-1]
+        elif near.size >= 2:
+            # No silence found (noise, or one long breath): cut in the widest gap between letters.
             k = int(np.diff(near).argmax())
-            cuts.append(float((near[k] + near[k + 1]) / 2))
+            cut = float((near[k] + near[k + 1]) / 2)
         else:
-            cuts.append(hi)
+            cut = hi
+        if 0 < (letter_s >= cut).sum() < ALONE_LETTERS:
+            break
+        cuts.append(cut)
     cuts.append(total)
     return list(zip(cuts, cuts[1:]))
 
