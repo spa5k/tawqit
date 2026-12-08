@@ -23,7 +23,10 @@ start of its first. quran.com starts a word where the one before it ended, silen
 all, so its starts are not held to the second.
 
 Elsewhere neither is the truth, and only listening says which is nearer; `show` puts the
-results in data/demo/ for the page, which draws both and lists where they differ most.
+results in data/demo/ for the page, which draws both and lists where they differ most, and
+writes data/demo/overview/ for the page's view of all of them together: the same stretch
+of sound as each side times it, each side against where the sound stops (what `check`
+kept), and how the gap between the two runs through the long recordings.
 AUDIO_FOLDER holds the recordings as NNN.mp3.
 """
 
@@ -35,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tawqit.audio import decode, playable
+from tawqit.audio import SAMPLE_RATE, decode, playable
 from tawqit.signal import HOP_S, envelope_db, levels, speech_runs
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -197,6 +200,9 @@ def check(reciter: str, folder: Path, audio: Path) -> None:
     ]
     with Pool(3) as pool:
         done = pool.map(_edges, jobs)
+    # Kept, for drawing: each ayah's four distances and how far through its recording it is.
+    kept = DATA / "reference" / "qurancom" / reciter / "edges.json"
+    kept.write_text(json.dumps([{"surah": d["surah"], "range": d["range"], "rows": d["rows"]} for d in done]), encoding="utf-8")
     ranges = np.array([d["range"] for d in done])
     print(f"{len(done)} recordings; loud to quiet {np.median(ranges):.0f} dB at the median, {(ranges >= 30).sum()} of them 30 dB or more")
     print("experiment 2 takes its truth only from recordings of 30 dB or more; with less, a fade is harder to see the end of\n")
@@ -221,9 +227,101 @@ def check(reciter: str, folder: Path, audio: Path) -> None:
         print()
 
 
+STRETCH_S = 9.0  # how much sound one example shows
+
+
+def _stretch(record: dict, audio: Path, around_s: float) -> dict:
+    """A few seconds of one recording from the first ayah to begin after a rest at or after
+    `around_s`: how loud it is every 50 ms, 0 to 9, and each word as both sides time it."""
+    words, theirs = record["words"], record["reference"]["words"]
+    first = next(
+        i for i in range(1, len(words))
+        if words[i]["start"] >= around_s and words[i]["word"] == 1 and words[i]["start"] - words[i - 1]["end"] >= 0.5 and theirs[i]
+    )  # fmt: skip
+    start = max(min(words[first]["start"], theirs[first][0]) - 2.2, 0.0)
+    end = start + STRETCH_S
+    wave = decode(str(audio))
+    lv = levels(envelope_db(wave[int(max(start - 60, 0) * SAMPLE_RATE) : int((end + 60) * SAMPLE_RATE)]))
+    level = np.clip((envelope_db(wave[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)]) - lv.floor) / max(lv.loud - lv.floor, 1), 0, 1)
+    level = level[: level.shape[0] // 10 * 10].reshape(-1, 10).max(axis=1)
+    both = []
+    for w, p in zip(words, theirs):
+        outside = (w["end"] < start and (not p or p[1] < start)) or (w["start"] > end and (not p or p[0] > end))
+        if w["word"] > 0 and not outside:
+            both.append({
+                "ref": f"{w['surah']}:{w['ayah']}:{w['word']}", "text": w["text"], "ours": [round(w["start"], 2), round(w["end"], 2)],
+                "theirs": p and [round(p[0], 2), round(p[1], 2)],
+            })  # fmt: skip
+    return {
+        "surah": int(words[first]["surah"]), "from": round(start, 2), "to": round(end, 2), "step": round(HOP_S * 10, 3),
+        "level": "".join(str(min(int(x * 10), 9)) for x in level), "words": both,
+    }  # fmt: skip
+
+
+def _overview(reciter: str, folder: Path, audio: Path, title: str, names: dict[int, str]) -> dict:
+    records = {int(path.stem): record for path, record, _ in _read(reciter, folder)}
+    pairs = {n: [(w, p) for w, p in zip(r["words"], r["reference"]["words"]) if p] for n, r in records.items()}
+    starts = np.array([w["start"] - p[0] for rows in pairs.values() for w, p in rows])
+    ends = np.array([w["end"] - p[1] for rows in pairs.values() for w, p in rows])
+    size = lambda d: round(float(np.median(np.abs(d))) * 1000)  # noqa: E731
+    within = lambda d, limit: round(float((np.abs(d) <= limit).mean()) * 100, 1)  # noqa: E731
+    # How far apart the two put a word's start, the engine's less theirs, in steps of 100 ms.
+    bins = np.arange(-2.0, 2.6, 0.1)
+    apart = {
+        "from": -2000, "step": 100, "counts": np.histogram(starts, bins)[0].tolist(), "beyond": int(((starts < bins[0]) | (starts >= bins[-1])).sum()),
+        "words": int(starts.size), "median": round(float(np.median(starts)) * 1000),
+    }  # fmt: skip
+    # The middle gap in each five minutes of the three longest recordings.
+    drift = []
+    for n in sorted(records, key=lambda n: -records[n]["seconds"])[:3]:
+        at = np.array([w["start"] for w, _ in pairs[n]])
+        gap = np.array([w["start"] - p[0] for w, p in pairs[n]])
+        points = [
+            [round((lo + 150) / 60, 1), round(float(np.median(gap[(at >= lo) & (at < lo + 300)])) * 1000)]
+            for lo in np.arange(0, records[n]["seconds"], 300) if ((at >= lo) & (at < lo + 300)).sum() >= 30
+        ]  # fmt: skip
+        drift.append({"surah": n, "points": points})
+    surahs = [
+        {
+            "surah": n, "name": names[n], "minutes": round(records[n]["seconds"] / 60, 1), "words": len(pairs[n]),
+            "median": size(np.array([w["start"] - p[0] for w, p in pairs[n]])) if pairs[n] else None,
+            "within": within(np.array([w["start"] - p[0] for w, p in pairs[n]]), 0.1) if pairs[n] else None,
+        }
+        for n in sorted(records)
+    ]  # fmt: skip
+    out = {
+        "title": title, "source": "quran.com", "apart": apart, "drift": drift, "surahs": surahs,
+        "figures": [["Word start, the two against each other", int(starts.size), size(starts), within(starts, 0.1), round(100 - within(starts, 0.3), 1)],
+                    ["Word end, the two against each other", int(ends.size), size(ends), within(ends, 0.1), round(100 - within(ends, 0.3), 1)]],
+        "examples": [
+            _stretch(records[n], audio / f"{n:03d}.mp3", around_s)
+            for n, around_s in ((93, 0.0), (drift[0]["surah"], 20 * 60), (drift[0]["surah"], records[drift[0]["surah"]]["seconds"] - 9 * 60))
+            if n in records
+        ],
+    }  # fmt: skip
+    kept = DATA / "reference" / "qurancom" / reciter / "edges.json"
+    if kept.exists():  # what `check` measured against the recordings
+        rows = np.array([r for d in json.loads(kept.read_text(encoding="utf-8")) for r in d["rows"]])
+        stopped = (np.abs(rows[:, 0]) < 1.0) | (np.abs(rows[:, 1]) < 1.0)
+        limits = list(range(0, 1550, 50))
+        out["ends"] = {
+            "limits": limits, "ayahs": int(stopped.sum()),
+            "ours": [round(float((np.abs(rows[stopped, 0]) * 1000 <= x).mean()) * 100, 1) for x in limits],
+            "theirs": [round(float((np.abs(rows[stopped, 1]) * 1000 <= x).mean()) * 100, 1) for x in limits],
+        }
+        for label, column in (("Ayah end against the sound: the engine", 0), ("Ayah end against the sound: quran.com", 1)):
+            d = rows[stopped, column]
+            out["figures"].append([label, int(stopped.sum()), size(d), within(d, 0.1), round(100 - within(d, 0.3), 1)])
+    return out
+
+
 def show(reciter: str, folder: Path, audio: Path, title: str) -> None:
     out = DATA / "demo"
     (out / "audio").mkdir(parents=True, exist_ok=True)
+    (out / "overview").mkdir(exist_ok=True)
+    group = f"qurancom_{folder.name.removesuffix('_qurancom')}"
+    names = {int(path.stem): f"{group}_{path.stem}" for path in folder.glob("[0-9][0-9][0-9].json")}
+    (out / "overview" / f"{group}.json").write_text(json.dumps(_overview(reciter, folder, audio, title, names), ensure_ascii=False), encoding="utf-8")
     for path, record, _ in _read(reciter, folder):
         name = f"qurancom_{folder.name.removesuffix('_qurancom')}_{path.stem}"
         source, play = audio / f"{path.stem}.mp3", out / "audio" / f"{name}.flac"

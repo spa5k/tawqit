@@ -84,6 +84,31 @@ export type Recording = {
   reference?: Reference;
 };
 
+/** A reciter's recordings taken together against someone else's timings of them
+ *  (tools/reference_qurancom.py show). Times are seconds of a recording; gaps are milliseconds. */
+export type Overview = {
+  name: string;
+  title: string;
+  source: string;
+  // The engine's start of a word less theirs, counted in steps: `counts[i]` from `from + i * step`.
+  apart: { from: number; step: number; counts: number[]; beyond: number; words: number; median: number };
+  // The middle gap in each five minutes of the longest recordings, as [minute, gap].
+  drift: { surah: number; points: [number, number][] }[];
+  surahs: { surah: number; name: string; minutes: number; words: number; median: number | null; within: number | null }[];
+  figures: [what: string, compared: number, median: number, within100: number, over300: number][];
+  // A stretch of sound: its loudness as a digit for every `step` seconds, and its words as both time them.
+  examples: {
+    surah: number;
+    from: number;
+    to: number;
+    step: number;
+    level: string;
+    words: { ref: string; text: string; ours: [number, number]; theirs: [number, number] | null }[];
+  }[];
+  // The share of ayah ends within each distance of where the sound stops, where that was measured.
+  ends?: { limits: number[]; ayahs: number; ours: number[]; theirs: number[] };
+};
+
 /** Someone else's timings of the same recording, word for word (tools/reference_qurancom.py). */
 export type Reference = {
   source: string; // whose they are: "quran.com"
@@ -135,6 +160,9 @@ export const fetchRecordings = () => get<Summary[]>("/api/recordings");
 // otherwise normalised: composing it would produce an alef-with-madda the font also lacks.
 const OPEN_TANWEEN: Record<string, string> = { "\u08F0": "\u0657", "\u08F1": "\u065E", "\u08F2": "\u0656", "\u200F": "" };
 const forMushafFont = (text: string) => text.replace(/[\u08F0-\u08F2\u200F]/g, (c) => OPEN_TANWEEN[c]);
+
+export const fetchOverviews = () => get<{ name: string; title: string; source: string; recordings: number }[]>("/api/overviews");
+export const fetchOverview = (name: string) => get<Overview>(`/api/overviews/${encodeURIComponent(name)}`);
 
 export async function fetchRecording(name: string): Promise<Recording> {
   const recording = await get<Recording>(`/api/recordings/${encodeURIComponent(name)}`);

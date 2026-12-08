@@ -61,6 +61,19 @@ function results(): Plugin {
             );
             return json(res, 200, list);
           }
+          // A reciter's recordings taken together against someone else's timings of them.
+          if (kind === "overviews") {
+            const folder = join(RESULTS, "overview");
+            if (name && NAME.test(name)) return json(res, 200, { name, ...JSON.parse(await fs.readFile(join(folder, `${name}.json`), "utf8")) });
+            const files = (await fs.readdir(folder).catch(() => [] as string[])).filter((f) => f.endsWith(".json")).sort();
+            const all = await Promise.all(
+              files.map(async (f) => {
+                const o = JSON.parse(await fs.readFile(join(folder, f), "utf8"));
+                return { name: f.slice(0, -5), title: o.title, source: o.source, recordings: o.surahs.length };
+              }),
+            );
+            return json(res, 200, all);
+          }
           if (!name || !NAME.test(name)) return next();
           if (kind === "recordings") return json(res, 200, await read(name));
           if (kind === "audio") {

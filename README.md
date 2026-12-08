@@ -229,7 +229,9 @@ as well, and again every word was found:
 
 The page shows both for these recordings: a switch follows the recitation by quran.com's
 timings, the line at the foot draws the other's words as brackets under the words, and a
-list goes through the words whose starts are furthest apart.
+list goes through the words whose starts are furthest apart. An entry at the head of the
+list shows all of them together: a stretch of sound as each side times it, both against
+where the sound stops, the gap through the longest recordings, and every surah's own gap.
 
 On 6,828 phone clips by about 1,290 learners who are not Arabic speakers (a public
 crowdsourced set, mostly one ayah of al-Fatiha or of a short surah per clip):

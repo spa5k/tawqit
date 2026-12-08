@@ -1,6 +1,9 @@
 import { createMemo, createSignal, Errored, For, isPending, Loading, onSettled, refresh, Show } from "solid-js";
-import { clock, fetchRecording, fetchRecordings, kindOf, pretty, rangeOf, type Summary } from "./api";
+import { clock, fetchOverview, fetchOverviews, fetchRecording, fetchRecordings, kindOf, pretty, rangeOf, type Summary } from "./api";
+import { Compare } from "./Compare";
 import { Player } from "./Player";
+
+const ALL = "all:"; // in the address before the name of an overview, where one is in view and not a recording
 
 const KINDS = ["Reciters", "From quran.com", "From YouTube", "Yours", "Learners"];
 // The group a recording is listed under already says where it is from.
@@ -13,14 +16,23 @@ export function App() {
   const [library, setLibrary] = createSignal(window.innerWidth >= 1000);
   const [query, setQuery] = createSignal("");
   const recordings = createMemo(() => fetchRecordings());
+  const overviews = createMemo(() => fetchOverviews());
+  const together = createMemo(() => {
+    const choice = picked();
+    return choice?.startsWith(ALL) && overviews().some((o) => ALL + o.name === choice) ? choice.slice(ALL.length) : undefined;
+  });
   const name = createMemo(() => {
     const list = recordings();
     const choice = picked();
-    return list.some((r) => r.name === choice) ? choice : list[0]?.name;
+    return together() ? undefined : list.some((r) => r.name === choice) ? choice : list[0]?.name;
   });
   const recording = createMemo(() => {
     const n = name();
     return n ? fetchRecording(n) : undefined;
+  });
+  const overview = createMemo(() => {
+    const n = together();
+    return n ? fetchOverview(n) : undefined;
   });
   const groups = createMemo(() => {
     const wanted = query().trim().toLowerCase();
@@ -43,6 +55,8 @@ export function App() {
     const changed = () => {
       refresh(recordings);
       refresh(recording);
+      refresh(overviews);
+      refresh(overview);
       setUpdated(new Date().toLocaleTimeString());
     };
     const moved = () => setPicked(decodeURIComponent(location.hash.slice(1)) || undefined);
@@ -73,6 +87,16 @@ export function App() {
                     <h2>
                       {group().kind} <small>{group().items.length}</small>
                     </h2>
+                    <Show when={group().kind === "From quran.com" && !query()}>
+                      <For each={overviews()}>
+                        {(o) => (
+                          <button class={["all", { on: together() === o.name }]} onClick={() => choose(ALL + o.name)}>
+                            <b>{o.title}: all against {o.source}</b>
+                            <span>{o.recordings} recordings, compared together</span>
+                          </button>
+                        )}
+                      </For>
+                    </Show>
                     <For each={group().items} keyed={(r) => r.name}>
                       {(r) => (
                         <button class={{ on: r().name === name(), nothing: !r().words }} onClick={() => choose(r().name)}>
@@ -92,14 +116,21 @@ export function App() {
             </nav>
           </aside>
           <Show
-            when={recording()}
+            when={overview()}
             fallback={
-              <p class="empty">
-                No results yet. Run <code>tawqit FILE.mp3</code> and they appear here.
-              </p>
+              <Show
+                when={recording()}
+                fallback={
+                  <p class="empty">
+                    No results yet. Run <code>tawqit FILE.mp3</code> and they appear here.
+                  </p>
+                }
+              >
+                {(r) => <Player recording={r()} library={library()} onLibrary={() => setLibrary(!library())} />}
+              </Show>
             }
           >
-            {(r) => <Player recording={r()} library={library()} onLibrary={() => setLibrary(!library())} />}
+            {(o) => <Compare overview={o()} library={library()} onLibrary={() => setLibrary(!library())} onOpen={choose} />}
           </Show>
         </div>
       </Loading>
