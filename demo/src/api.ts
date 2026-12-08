@@ -81,6 +81,14 @@ export type Recording = {
   stops?: Stop[];
   passed?: { word: number; at: number; sign: "ayah end" | "must stop" | "saktah" }[];
   judged?: { usual: Partial<Record<Rule, { seconds: number; sounds: number }>>; off: Off[] };
+  reference?: Reference;
+};
+
+/** Someone else's timings of the same recording, word for word (tools/reference_qurancom.py). */
+export type Reference = {
+  source: string; // whose they are: "quran.com"
+  from: string; // where they were fetched from
+  words: ([start: number, end: number] | null)[]; // for each of `words`; null where they have none
 };
 
 /** A place where the reciter stopped. */
@@ -173,6 +181,7 @@ export function rangeOf(first: string, last: string): string {
 
 /** Where recordings come from, read off the folder each file was in. */
 const KINDS: [prefix: string, label: string][] = [
+  ["qurancom_", "From quran.com"],
   ["user_", "Yours"],
   ["youtube_", "From YouTube"],
   ["clips_", "Learners"],

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { audioUrl, clock, type Join, pretty, type Recording, type Rule, RULES, surahName, type Word } from "./api";
 import { Lane, Readout, Scrubber, type Sounding, Transport, useSamples } from "./Dock";
-import { blocksOf, checksOf, keptOf, lastAt, lineAt, linesOf, ms, refOf, type Row, rowsOf, statsOf, tiesOf, unsure, wordAt } from "./model";
+import { apartOf, blocksOf, checksOf, keptOf, lastAt, lineAt, linesOf, ms, refOf, type Row, rowsOf, statsOf, tiesOf, unsure, withTimesOf, wordAt } from "./model";
 import { Side, type Tab } from "./Side";
 
 const SPANS = [5, 8, 12]; // seconds of sound the line can show
@@ -24,11 +24,22 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
   const [tab, setTab] = createSignal<Tab>("joins");
   const [sound, setSound] = createSignal(() => props.recording.seconds <= LONG_S);
 
+  // Whose timings the page follows, where the recording has someone else's as well as the engine's.
+  const [theirs, setTheirs] = createSignal(() => (props.recording.name, false));
+
   const name = () => props.recording.name;
-  const words = createMemo(() => props.recording.words);
-  const joins = createMemo(() => props.recording.joins ?? []);
+  const reference = () => props.recording.reference;
+  const following = () => (theirs() ? reference() : undefined);
+  const words = createMemo(() => (following() ? withTimesOf(props.recording.words, following()!) : props.recording.words));
+  const joins = createMemo(() => (following() ? [] : (props.recording.joins ?? [])));
   const ties = createMemo(() => tiesOf(words(), joins()));
-  const blocks = createMemo(() => blocksOf(words(), ties(), props.recording.stops ?? []));
+  const blocks = createMemo(() => blocksOf(words(), ties(), following() ? [] : (props.recording.stops ?? [])));
+  const apart = createMemo(() => apartOf(props.recording.words, reference()));
+  // The other one's words, drawn under the line: the reference's, or the engine's when theirs is followed.
+  const other = createMemo(() =>
+    !reference() ? undefined : theirs() ? props.recording.words.map((w): [number, number] => [w.start, w.end]) : reference()!.words,
+  );
+  const otherName = () => (theirs() ? "the engine" : (reference()?.source ?? ""));
   const rows = createMemo(() => rowsOf(props.recording, blocks()));
   const stats = createMemo(() => statsOf(props.recording, blocks()));
   const checks = createMemo(() => checksOf(props.recording, blocks()));
@@ -235,6 +246,13 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
           </div>
         </dl>
         <div class="switches">
+          <Show when={reference()}>
+            {(r) => (
+              <label title={`Follow the recitation by ${r().source}'s word timings, not the engine's. They time words only, not letters. The line at the foot draws both.`}>
+                <input type="checkbox" checked={theirs()} onChange={(e) => setTheirs(e.currentTarget.checked)} /> {r().source}'s timings
+              </label>
+            )}
+          </Show>
           <label title="Colour the letters a tajweed rule governs">
             <input type="checkbox" checked={tajweed()} onChange={(e) => setTajweed(e.currentTarget.checked)} /> tajweed
           </label>
@@ -330,8 +348,11 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
         </main>
         <Show when={side()}>
           <Side
-            tab={tab()}
+            tab={tab() === "ref" && !reference() ? "joins" : tab()}
             onTab={setTab}
+            apart={reference() ? apart() : undefined}
+            source={reference()?.source ?? ""}
+            ours={props.recording.words}
             words={words()}
             joins={joins()}
             sounding={sounding()?.join ?? null}
@@ -356,9 +377,13 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
           sounding={sounding()}
           samples={samples()}
           tajweed={tajweed()}
+          other={other()}
+          otherName={otherName()}
           onSeek={seek}
         />
         <Readout
+          other={other()?.[current()] ?? undefined}
+          otherName={otherName()}
           words={words()}
           time={time()}
           current={current()}

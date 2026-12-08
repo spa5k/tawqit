@@ -1,8 +1,11 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { clock, type Join, type Rule, RULES, type Stop, type Word } from "./api";
-import { type Check, type Kept, ms, refOf } from "./model";
+import { signed } from "./Dock";
+import { agreement, type Apart, type Check, type Kept, ms, refOf } from "./model";
 
-export type Tab = "joins" | "stops" | "tajweed" | "check";
+export type Tab = "joins" | "stops" | "tajweed" | "check" | "ref";
+
+const MOST = 200; // how many of the words furthest apart are listed
 
 const short = (rule: Rule) => RULES[rule].name.split(",")[0];
 
@@ -12,6 +15,9 @@ const short = (rule: Rule) => RULES[rule].name.split(",")[0];
 export function Side(props: {
   tab: Tab;
   onTab: (tab: Tab) => void;
+  apart?: Apart[]; // how far the engine and someone else's timings are apart, word by word
+  source: string; // whose those are
+  ours: Word[]; // the words with the engine's own times, whichever the page is following
   words: Word[];
   joins: Join[];
   sounding: Join | null; // the shared sound being recited now
@@ -66,10 +72,16 @@ export function Side(props: {
     ].sort((a, b) => a.at - b.at),
   );
   const judged = () => props.kept.some((row) => row.short || row.long);
+  const share = (part: number) => `${Math.round(part * 100)}%`;
+  const compared = createMemo(() => {
+    const apart = props.apart ?? [];
+    return { words: apart.length, starts: agreement(apart.map((a) => a.start), [0.05, 0.1]), ends: agreement(apart.map((a) => a.end), [0.05, 0.1]) };
+  });
+  const furthest = createMemo(() => [...(props.apart ?? [])].sort((a, b) => Math.abs(b.start) - Math.abs(a.start)).slice(0, MOST));
 
   return (
     <aside class="side">
-      <nav class="tabs">
+      <nav class={["tabs", { compared: !!props.apart }]}>
         <button class={{ on: props.tab === "joins" }} onClick={() => props.onTab("joins")}>
           Shared <small>{props.joins.length}</small>
         </button>
@@ -80,8 +92,13 @@ export function Side(props: {
           Tajweed
         </button>
         <button class={{ on: props.tab === "check" }} onClick={() => props.onTab("check")}>
-          To check <small>{props.checks.length}</small>
+          {props.apart ? "Check" : "To check"} <small>{props.checks.length}</small>
         </button>
+        <Show when={props.apart}>
+          <button class={{ on: props.tab === "ref" }} onClick={() => props.onTab("ref")}>
+            {props.source}
+          </button>
+        </Show>
       </nav>
       <div class="list" ref={(el) => (list = el)}>
         <Show when={props.tab === "joins"}>
@@ -185,6 +202,30 @@ export function Side(props: {
                 <span class={["kind", check.kind.replace(" ", "-")]}>{check.kind}</span>
                 <span class="text">{check.text}</span>
                 <span class="how">{check.detail}</span>
+              </button>
+            )}
+          </For>
+        </Show>
+        <Show when={props.tab === "ref" && props.apart}>
+          <p class="about">
+            The engine's word timings against {props.source}'s for this recording, {compared().words.toLocaleString()} words. Neither is
+            the truth: a row plays from just before the word, to hear which is nearer. Starts are {ms(compared().starts.median)} apart at
+            the middle, {share(compared().starts.within[0])} within 50 ms and {share(compared().starts.within[1])} within 100 ms; ends{" "}
+            {ms(compared().ends.median)}, {share(compared().ends.within[0])} and {share(compared().ends.within[1])}. Below, the{" "}
+            {Math.min(MOST, compared().words)} words whose starts are furthest apart; "+" is the engine later.
+          </p>
+          <For each={furthest()}>
+            {(a) => (
+              <button class={["row", "check"]} onClick={() => props.onSeek(Math.max(Math.min(props.ours[a.word].start, props.ours[a.word].start - a.start) - 0.6, 0))}>
+                <span class="at">{clock(props.ours[a.word].start)}</span>
+                <span class={["kind", Math.abs(a.start) > 0.3 ? "went-back" : "unsure"]}>{signed(a.start)}</span>
+                <span class="text">
+                  {refOf(props.ours[a.word])}{" "}
+                  <span class="ar" dir="rtl">
+                    {props.ours[a.word].text}
+                  </span>
+                </span>
+                <span class="how">end {signed(a.end)}</span>
               </button>
             )}
           </For>

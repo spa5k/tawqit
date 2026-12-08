@@ -2,7 +2,7 @@ import { createMemo, createSignal, Errored, For, isPending, Loading, onSettled, 
 import { clock, fetchRecording, fetchRecordings, kindOf, pretty, rangeOf, type Summary } from "./api";
 import { Player } from "./Player";
 
-const KINDS = ["Reciters", "From YouTube", "Yours", "Learners"];
+const KINDS = ["Reciters", "From quran.com", "From YouTube", "Yours", "Learners"];
 // The group a recording is listed under already says where it is from.
 const titleOf = (r: { name: string; title?: string | null }) => (r.title ?? pretty(r.name)).replace(/^(YouTube|Learner clip): /, "");
 

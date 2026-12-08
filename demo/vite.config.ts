@@ -24,6 +24,7 @@ function results(): Plugin {
     name: "tawqit-results",
     configureServer(server) {
       mkdirSync(RESULTS, { recursive: true });
+      const listed = new Map<string, { changed: number; summary: unknown }>();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const watcher = watch(RESULTS, (_event, file) => {
         if (!file?.endsWith(".json")) return;
@@ -39,9 +40,13 @@ function results(): Plugin {
             const files = (await fs.readdir(RESULTS)).filter((f) => f.endsWith(".json")).sort();
             const list = await Promise.all(
               files.map(async (f) => {
+                // A result is read whole to be listed, and some are megabytes: only when it has changed.
+                const changed = (await fs.stat(join(RESULTS, f))).mtimeMs;
+                const known = listed.get(f);
+                if (known?.changed === changed) return known.summary;
                 const r = await read(f.slice(0, -5));
                 const words = r.words.filter((w: { word: number }) => w.word > 0);
-                return {
+                const summary = {
                   name: r.name,
                   title: r.title ?? null,
                   seconds: r.seconds,
@@ -50,6 +55,8 @@ function results(): Plugin {
                   first: words[0] ? `${words[0].surah}:${words[0].ayah}` : "",
                   last: words.length ? `${words.at(-1).surah}:${words.at(-1).ayah}` : "",
                 };
+                listed.set(f, { changed, summary });
+                return summary;
               }),
             );
             return json(res, 200, list);

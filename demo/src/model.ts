@@ -1,4 +1,4 @@
-import { clock, countsFor, type Join, type Recording, type Rule, RULES, type Stop, surahName, type Word } from "./api";
+import { clock, countsFor, type Join, type Recording, type Rule, RULES, type Stop, surahName, type Word, type Reference } from "./api";
 
 /** What the page works out from a recording's words before drawing anything: the ayahs as
  *  they were recited, the lines of sound, the things worth checking by ear. */
@@ -115,6 +115,37 @@ export function rowsOf(recording: Recording, blocks: Block[]): Row[] {
     rows.push({ kind: "ayah", key: block.key, at: block.start, block, opens });
   }
   return rows.sort((a, b) => a.at - b.at);
+}
+
+/** How far apart the engine and a reference put one word: the engine's time less theirs, in seconds. */
+export type Apart = { word: number; start: number; end: number };
+
+export function apartOf(words: Word[], reference: Reference | undefined): Apart[] {
+  const out: Apart[] = [];
+  reference?.words.forEach((theirs, i) => {
+    if (theirs && words[i]) out.push({ word: i, start: words[i].start - theirs[0], end: words[i].end - theirs[1] });
+  });
+  return out;
+}
+
+/** The middle one of the sizes of some differences, and the share of them no larger than each limit. */
+export function agreement(apart: number[], limits: number[]): { median: number; within: number[] } {
+  const sizes = apart.map(Math.abs).sort((a, b) => a - b);
+  if (!sizes.length) return { median: 0, within: limits.map(() => 0) };
+  return { median: sizes[sizes.length >> 1], within: limits.map((limit) => sizes.filter((s) => s <= limit).length / sizes.length) };
+}
+
+/** The same words with a reference's times in place of the engine's, to follow the recitation by
+ *  theirs. A reference times words only: no letters, and a word it has nothing for gets no time. */
+export function withTimesOf(words: Word[], reference: Reference): Word[] {
+  let last = 0;
+  return words.map((w, i) => {
+    const theirs = reference.words[i];
+    const start = theirs ? Math.max(theirs[0], last) : last;
+    const end = theirs ? Math.max(theirs[1], start) : last;
+    last = end;
+    return { ...w, start, end, fine: false, parts: w.parts.map((p) => ({ ...p, start: null, end, held: null, sound: null })) };
+  });
 }
 
 /** The word being spoken at `time`, or -1 in a pause. */

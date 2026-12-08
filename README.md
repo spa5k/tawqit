@@ -205,6 +205,32 @@ with no hint of which it is (`tools/reciter_modal.py`, then `tools/reciter_expor
   Still wrong: the basmala that opens surah 86 is not reported, three words are left
   20 ms long, and one starts before the word ahead of it has ended.
 
+Against quran.com's own word timings for the same reciter (`tools/reference_qurancom.py`).
+quran.com plays other files of his recitation than QuranicAudio's, so those 114 were timed
+as well, and again every word was found:
+
+- The two are far apart: a word's start by 0.7 s at the median, within 100 ms for 11% of
+  77,153 words and over 300 ms apart for 69%. In a short surah they are close (ad-Duha:
+  0.17 s at the median). In a long one the gap wanders, in al-Baqarah from a second one way
+  to 0.6 s the other.
+- The recordings can settle one thing: where sound stops before a silence. Read off the
+  loudness of each recording, the end of an ayah's last word is 105 ms from there at the
+  median as the engine has it (12% over 300 ms) and 521 ms as quran.com has it (61% over
+  300 ms). In the first quarter of a recording quran.com's are 159 ms off at the median;
+  after that they come about 0.7 s before the sound stops.
+- This check is rougher than the one on the test passages: none of these recordings is
+  quiet enough for that (18 dB from loud to quiet at the median, where 30 was asked).
+  Decoded two ways, each file comes out the same length to 26 ms.
+- Why quran.com's times drift from these files is not known here. They may have been made
+  on another copy of the audio.
+- quran.com begins each word where the one before ended, silence included, and has no
+  segment for 1,551 of the words (2%); al-Fatiha's first ayah is one segment. Its timings
+  are fetched to be compared and are not kept in this repository.
+
+The page shows both for these recordings: a switch follows the recitation by quran.com's
+timings, the line at the foot draws the other's words as brackets under the words, and a
+list goes through the words whose starts are furthest apart.
+
 On 6,828 phone clips by about 1,290 learners who are not Arabic speakers (a public
 crowdsourced set, mostly one ayah of al-Fatiha or of a short surah per clip):
 
@@ -373,6 +399,7 @@ plays that. Anyone using the timings with the original files needs to check this
 - `tools/refine.py`, `tools/mfa_modal.py`, `tools/mfa_local.py` — the optional finer timing.
 - `tools/reciter_modal.py`, `tools/reciter_export.py` — a reciter's whole Quran, timed on rented
   machines and written out as one file of ayah and word times.
+- `tools/reference_qurancom.py` — quran.com's timings for a reciter, set beside the engine's.
 - `data/` — not in the repository.
 
 ## Credits and licences of what this builds on
@@ -390,6 +417,7 @@ plays that. Anyone using the timings with the original files needs to check this
 | Aligner compared in experiment 11 | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and `-nano` | Apache-2.0 |
 | Reference aligner in experiment 3 | [Quran-Lab/mfa-quran-hafs](https://huggingface.co/Quran-Lab/mfa-quran-hafs) with the Montreal Forced Aligner | Apache-2.0 |
 | Test audio | [EveryAyah](https://everyayah.com), [QuranicAudio](https://quranicaudio.com) | not redistributed here |
+| Timings compared against | [quran.com](https://quran.com)'s API, `chapter_recitations` with segments | not redistributed here |
 | Learner clips in experiment 7 | [RetaSy/quranic_audio_dataset](https://huggingface.co/datasets/RetaSy/quranic_audio_dataset) (Salameh et al., [arXiv 2405.02675](https://arxiv.org/abs/2405.02675)) | none stated; not redistributed here |
 
 This repository has no licence of its own yet.

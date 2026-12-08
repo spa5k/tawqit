@@ -88,9 +88,13 @@ function shaped(text: string, at: number, of: number): string {
   return `${at ? joiner : ""}${text}${at + 1 < of ? joiner : ""}`;
 }
 
+/** A difference in time with its sign: "+35 ms" is later. */
+export const signed = (seconds: number) => `${seconds >= 0 ? "+" : "−"}${Math.abs(Math.round(seconds * 1000))} ms`;
+
 /** A few seconds of the recitation as one line, read right to left like the text: each word
  *  as wide as it lasted, its letters under it, a bar under two words for a sound they share,
- *  and the sound itself beneath. */
+ *  and the sound itself beneath. Where the recording has someone else's timings too, their words
+ *  are drawn as brackets under the letters. */
 export function Lane(props: {
   line: Line | undefined;
   words: Word[];
@@ -100,6 +104,8 @@ export function Lane(props: {
   sounding: Sounding | null;
   samples: Float32Array | null;
   tajweed: boolean;
+  other?: ([number, number] | null)[]; // someone else's start and end for each word, to draw under ours
+  otherName?: string;
   onSeek: (time: number) => void;
 }) {
   let lane!: HTMLDivElement;
@@ -150,7 +156,7 @@ export function Lane(props: {
 
   return (
     <div
-      class={["lane", { tajweed: props.tajweed }]}
+      class={["lane", { tajweed: props.tajweed, compared: !!props.other }]}
       ref={(el) => (lane = el)}
       onClick={(e) => {
         const area = lane.getBoundingClientRect();
@@ -192,6 +198,23 @@ export function Lane(props: {
             </For>
           )}
         </For>
+        <Show when={props.other}>
+          {(other) => (
+            <For each={shown()} keyed={(i) => i}>
+              {(i) => (
+                <Show when={other()[i()]}>
+                  {(span) => (
+                    <span
+                      class="lane-other"
+                      style={box(span()[0], span()[1])}
+                      title={`${props.otherName}: ${span()[0].toFixed(2)}–${span()[1].toFixed(2)} s · starts ${signed(span()[0] - props.words[i()].start)} and ends ${signed(span()[1] - props.words[i()].end)} against the word above`}
+                    />
+                  )}
+                </Show>
+              )}
+            </For>
+          )}
+        </Show>
         <For each={ties()}>
           {(join) => (
             <span
@@ -218,6 +241,8 @@ export function Lane(props: {
 
 /** One line of words about what is sounding now. It keeps its height whatever it says. */
 export function Readout(props: {
+  other?: [number, number]; // someone else's start and end for the word being recited
+  otherName?: string;
   words: Word[];
   time: number;
   current: number;
@@ -247,6 +272,13 @@ export function Readout(props: {
             <span class="muted">
               {w().start.toFixed(2)}–{w().end.toFixed(2)} s · {ms(w().end - w().start)} · confidence {w().confidence.toFixed(2)}
             </span>
+            <Show when={props.other}>
+              {(o) => (
+                <span class="other" title={`${props.otherName} has this word at ${o()[0].toFixed(2)}–${o()[1].toFixed(2)} s`}>
+                  {props.otherName}: start {signed(o()[0] - w().start)} · end {signed(o()[1] - w().end)}
+                </span>
+              )}
+            </Show>
           </>
         )}
       </Show>

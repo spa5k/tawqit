@@ -1175,3 +1175,43 @@ kbd {
     font-size: 26px;
   }
 }
+
+/* Someone else's timings of the same recording, drawn under the engine's. */
+:root {
+  --other: #6a4ce2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --other: #9887ef;
+  }
+}
+.lane.compared {
+  height: 146px;
+}
+.lane-other {
+  position: absolute;
+  top: 85px;
+  height: 9px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--other);
+  border-top: 0;
+  border-radius: 0 0 4px 4px;
+}
+.readout .other {
+  color: var(--other);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tabs.compared {
+  gap: 0.1rem;
+  padding: 0 0.5rem;
+}
+.tabs.compared button {
+  padding-inline: 0.3rem;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.tabs.compared small {
+  display: none;
+}
