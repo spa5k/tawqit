@@ -67,7 +67,7 @@ somewhere, so each result also lists them as `joins`:
 that the time is a rough one taken from the letter times. On the page the two words are tied
 under the space between them, and the letters of both light up together.
 
-In the 39 recordings here there are 1,679 joins, about one for every seven words, and 1,472 of
+In the 39 recordings here there are 1,732 joins, about one for every seven words, and 1,475 of
 them were heard by the aligner. 37 are between an ayah's last word and the next ayah's first,
 where the reciter read on.
 
@@ -94,9 +94,9 @@ text's own are kept in `written` where they differ):
 Each result also lists `stops`, every silence of 0.3 s or more with the stopping sign the
 mushaf writes there (must stop, better to stop, may stop, better to go on, saktah, or none)
 and whether the reciter then went on or went back; and `passed`, the ayah ends, "must stop"
-signs and saktahs read through. In the recordings here there are 971 stops inside an ayah:
-233 at a sign, 738 where there is none, and after 80 of those the reciter went back before
-going on. 127 ayah ends were read past.
+signs and saktahs read through. In the recordings here there are 804 stops inside an ayah:
+233 at a sign, 571 where there is none, and after 88 of those the reciter went back before
+going on. 131 ayah ends were read past.
 
 `judged` says how each held sound was kept: the reciter's usual length for each rule, and
 the sounds held for under half of that or over twice it. A count is whatever the reciter
@@ -195,13 +195,15 @@ A whole Quran: the 114 surahs of Hani ar-Rifai from QuranicAudio, 25.7 hours, ea
 with no hint of which it is (`tools/reciter_modal.py`, then `tools/reciter_export.py`):
 
 - Every one of the 77,430 words found, in all 6,236 ayahs, and none placed in another surah.
-- Unsure of 142 words (0.18%). The reciter went back and read again in 352 places.
+- Unsure of 143 words (0.18%). The reciter went back and read again in 351 places.
 - The phone-level aligner timed all but 455 words; those keep the engine's own times.
 - Nothing says how exact these times are: his recordings are not quiet enough to read a
   truth from. He is one of the eight test reciters above, and no model here trained on him.
 - The run found two faults, since mended. The last word of al-Fatiha, held for eight
   seconds, was lost where the recording was cut inside it. And the end of 16:98,
   "fasta'idh billahi mina sh-shaytani r-rajim", was taken for the isti'adha it nearly is.
+  Still wrong: the basmala that opens surah 86 is not reported, three words are left
+  20 ms long, and one starts before the word ahead of it has ended.
 
 On 6,828 phone clips by about 1,290 learners who are not Arabic speakers (a public
 crowdsourced set, mostly one ayah of al-Fatiha or of a short surah per clip):
@@ -252,8 +254,8 @@ Each number comes from a script under `experiments/`.
   | Clips that are not Quran given words, of 1,640 | 60 | 97 | 96 |
   | Two phone recordings by an ordinary reciter: unsure words | 27% | 11% | 10% |
   | One Makkah taraweeh surah: unsure words | 1% | 7% | 0% |
-  | The 39 recordings here: words found | 11,799 | 11,820 | 11,896 |
-  | The 39 recordings here: unsure words | 6.1% | 4.5% | 2.4% |
+  | The 39 recordings here: words found | 11,806 | 11,824 | 11,955 |
+  | The 39 recordings here: unsure words | 6.1% | 4.6% | 2.7% |
 
   - Ayah starts and ends, and word edges at a pause, are the same with all three on clean
     audio.
@@ -264,7 +266,7 @@ Each number comes from a script under `experiments/`.
     by the letters heard, nearly all people reciting al-Fatiha or al-Ikhlas in answer to
     another prompt. Nobody has listened to them to make sure.
   - A taraweeh clip from a phone that gives nothing with quran-asr-tiny gives 74 words
-    with quran-asr-small and 75 with tawqit-small, about half of them unsure, and nobody
+    with quran-asr-small and 122 with tawqit-small, about half of them unsure, and nobody
     has checked them.
   - The studio figures for all three are from one run on x86 machines; on an Apple
     one they differ by a word or two.
@@ -308,7 +310,8 @@ Each number comes from a script under `experiments/`.
     a start is within 20 ms of the truth for 64% of words against 49%, nine in ten within
     41 ms against 57 ms, on the four reciters the table was not made from. (As above, only
     words that begin with a hiss can be checked this way.)
-  - 37 other recordings: 10,306 words against 10,239, unsure of 1% against 4%. One phone
+  - 37 other recordings, with the engine as it then was: 10,306 words against 10,239,
+    unsure of 1% against 4%. One phone
     clip of taraweeh in heavy echo: 75 words, half of them doubtful, against 74, two in
     five doubtful. Nobody has checked either by ear.
   - Learners: the prompted words are reported for 58.4% of clips with no hint against
