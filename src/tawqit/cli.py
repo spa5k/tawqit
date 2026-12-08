@@ -12,6 +12,9 @@ Besides the words, each result lists `joins`: the sounds that two words recited 
 pause share, such as a noon merged into the next word's first letter (see joins.py).
 
 Each recording becomes one JSON file that the demo page (demo/) reads and reloads by itself.
+
+The acoustic model is tawqit-small where data/vendor has it, and quran-asr-tiny where it
+does not; `--model FOLDER` names another. Each result says which made it, as `model`.
 """
 
 import argparse
@@ -32,6 +35,18 @@ from .track import Transcript, transcribe
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 MAX_CHOICES = 12  # how many equally good places are listed for a clip that fits several
+# The acoustic models, best first. tawqit-small is quran-asr-small trained further on recitation
+# cut anywhere (experiments/exp10_finetune); it is not published, so a fresh copy of this
+# project has only quran-asr-tiny until it is made or put there.
+MODELS = ("tawqit-small", "quran-asr-tiny")
+
+
+def default_model() -> Path:
+    """The best acoustic model that is in data/vendor."""
+    for name in MODELS:
+        if (DATA / "vendor" / name / "model.int8.onnx").exists():
+            return DATA / "vendor" / name
+    return DATA / "vendor" / MODELS[-1]
 
 
 def rows(result: Transcript, corpus: Corpus, tajweed: Tajweed | None) -> list[dict]:
@@ -56,7 +71,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Transcribe recitation audio to timed words.")
     parser.add_argument("files", nargs="*", type=Path)
     parser.add_argument("--out", type=Path, default=DATA / "demo")
-    parser.add_argument("--model", type=Path, default=DATA / "vendor" / "quran-asr-tiny")
+    parser.add_argument("--model", type=Path, default=default_model())
     parser.add_argument("--text", type=Path, default=DATA / "text" / "hafs_uthmani.json")
     parser.add_argument("--tajweed", type=Path, default=DATA / "vendor" / "quran-tajweed")
     parser.add_argument("--threads", type=int, default=4)
@@ -83,6 +98,7 @@ def main() -> None:
     locator = Locator(corpus)
     acoustic = Acoustic(args.model / "model.int8.onnx", args.model / "tokens.txt", threads=args.threads)
     tajweed = Tajweed(args.tajweed) if (args.tajweed / "tajweed.json").exists() else None
+    print(f"acoustic model: {acoustic.name}")
     given = set(files[: len(args.files)])
     for file in files:
         old = args.out / f"{name_of(file)}.json"

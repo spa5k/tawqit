@@ -19,6 +19,11 @@ uv run python tools/fetch_data.py     # model, Quran text and tajweed rules into
 uv run tawqit path/to/recitation.mp3  # writes data/demo/<name>.json
 ```
 
+`tawqit` uses the acoustic model tawqit-small where `data/vendor/tawqit-small` holds it, and
+quran-asr-tiny where it does not. tawqit-small is trained here and is not published, so a
+fresh copy has only quran-asr-tiny, which `fetch_data.py` downloads; see
+[which acoustic model](#what-is-not-known). Each result names the model that made it.
+
 If you know where a recording is from, say so and nothing is looked for anywhere else:
 
 ```sh
@@ -62,8 +67,8 @@ somewhere, so each result also lists them as `joins`:
 that the time is a rough one taken from the letter times. On the page the two words are tied
 under the space between them, and the letters of both light up together.
 
-In the 39 recordings here there are 1,662 joins, about one for every seven words, and 1,457 of
-them were heard by the aligner. 35 are between an ayah's last word and the next ayah's first,
+In the 39 recordings here there are 1,679 joins, about one for every seven words, and 1,472 of
+them were heard by the aligner. 37 are between an ayah's last word and the next ayah's first,
 where the reciter read on.
 
 A noon merged into the next word's first letter with a nasal sound, and a meem into a meem,
@@ -89,9 +94,9 @@ text's own are kept in `written` where they differ):
 Each result also lists `stops`, every silence of 0.3 s or more with the stopping sign the
 mushaf writes there (must stop, better to stop, may stop, better to go on, saktah, or none)
 and whether the reciter then went on or went back; and `passed`, the ayah ends, "must stop"
-signs and saktahs read through. In the recordings here there are 967 stops inside an ayah:
-228 at a sign, 739 where there is none, and after 65 of those the reciter went back before
-going on. 116 ayah ends were read past.
+signs and saktahs read through. In the recordings here there are 971 stops inside an ayah:
+233 at a sign, 738 where there is none, and after 80 of those the reciter went back before
+going on. 127 ayah ends were read past.
 
 `judged` says how each held sound was kept: the reciter's usual length for each rule, and
 the sounds held for under half of that or over twice it. A count is whatever the reciter
@@ -137,9 +142,10 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
 
 ## How it works
 
-1. **Listen.** A 19 MB letter-recognition model (quran-asr-tiny) scores the audio a breath at a
-   time. It was trained on single ayahs, and given sound that stops mid-phrase it drops or
-   holds back the letters at the cut, so the recording is cut in the middle of its rests into
+1. **Listen.** A letter-recognition model scores the audio a breath at a time: tawqit-small
+   (36 MB), or quran-asr-tiny (19 MB). The published models were trained on single ayahs,
+   and given sound that stops mid-phrase they drop or
+   hold back the letters at the cut, so the recording is cut in the middle of its rests into
    breaths of up to 8 seconds, each scored by itself. A breath longer than that is scored in
    overlapping windows. Short breaths are scored in such windows as well, and where the
    windows heard under half the letters a breath gave alone, the windows are believed: that
@@ -158,6 +164,10 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
    not held against the word.
 
 ## Measured so far
+
+These figures are for quran-asr-tiny, the model a fresh copy has. What tawqit-small changes
+is under [which acoustic model](#what-is-not-known); placing short clips and the finer
+timing have not been measured again with it.
 
 On 238 passages from 8 reciters the model was not trained on, each given with no hints:
 
@@ -207,28 +217,46 @@ Each number comes from a script under `experiments/`.
   words. The phone-level aligner gives nearly all of it to the second word; the engine's own
   boundary falls late in it, at 88% of the way through at the median. The boundary is put in
   its middle for the reason given above, not because anything measured says so.
-- **Which acoustic model.** quran-asr-small, the 36 MB sibling of the model used here (MIT,
-  same alphabet), runs with `--model data/vendor/quran-asr-small` and has its own table of
-  letter delays. It hears ordinary voices better and echoing rooms worse, and it is not the
-  default until that is decided:
-  - Learner clips judged to be the prompt: the prompted words reported for 60% with no hint
-    (52% with the smaller model) and 85% told the surah (79%). Two phone recordings by an
-    ordinary reciter: 12% of words it is unsure of, against 27%.
-  - The 238 studio passages: word and ayah edges the same or slightly better (word starts
-    with no pause within 20 ms for 50% against 48%), 10,937 words found against 10,947, and
-    unsure of 2.2% of the right words against 1.1%. With background noise, ayah ends within
-    20 ms for 76% against 80%.
-  - Recordings with echo and no clear rests (a mosque, some studio reverbs) are where it
-    loses: unsure of 7% of words in one Makkah taraweeh surah against 1%. Without rests the
-    recording is scored in overlapping windows, and this model drops letters at their cuts.
-    A taraweeh clip from a phone that gives nothing with the smaller model gives 74 words,
-    two in five of them unsure, and nobody has checked them.
-  - It reports words in 97 of the 1,640 learner clips that should hold no Quran, against 60.
-    Going by the letters heard, nearly all the extra ones are people reciting al-Fatiha or
-    al-Ikhlas in answer to another prompt, which it hears where the smaller model did not.
-    Nobody has listened to them to make sure.
+- **Which acoustic model.** Three models of one family and one alphabet run here.
+  quran-asr-tiny (19 MB) and quran-asr-small (36 MB) are published by their author (MIT).
+  tawqit-small is quran-asr-small trained further here, on recitation cut anywhere (the
+  next point says how), with its own table of letter delays; `tawqit` uses it where it is
+  present, and `--model FOLDER` names another.
 
-  `TAWQIT_MODEL=<folder>` runs experiments 2, 3 and 7 with another model.
+  | | quran-asr-tiny | quran-asr-small | tawqit-small |
+  |---|---|---|---|
+  | Studio passages: words found, of 10,959 | 10,947 | 10,937 | 10,955 |
+  | Studio passages: right words it is unsure of | 1.1% | 2.2% | 0.2% |
+  | The same with background noise: ayah ends within 20 ms | 80% | 76% | 81% |
+  | Word starts with no pause, within 20 ms | 48% | 50% | 63% |
+  | Learners judged to read the prompt: prompt reported, no hint | 52% | 60% | 58% |
+  | The same, told the surah | 79% | 85% | 85% |
+  | Clips that are not Quran given words, of 1,640 | 60 | 97 | 96 |
+  | Two phone recordings by an ordinary reciter: unsure words | 27% | 11% | 10% |
+  | One Makkah taraweeh surah: unsure words | 1% | 7% | 0% |
+  | The 39 recordings here: words found | 11,799 | 11,820 | 11,896 |
+  | The 39 recordings here: unsure words | 6.1% | 4.5% | 2.4% |
+
+  - Ayah starts and ends, and word edges at a pause, are the same with all three on clean
+    audio.
+  - quran-asr-small loses in echo with no clear rests, where a recording is scored in
+    overlapping windows and it drops letters at their cuts. Training on cut recitation is
+    what mends that.
+  - The clips that are not Quran but are given words by the two larger models are, going
+    by the letters heard, nearly all people reciting al-Fatiha or al-Ikhlas in answer to
+    another prompt. Nobody has listened to them to make sure.
+  - A taraweeh clip from a phone that gives nothing with quran-asr-tiny gives 74 words
+    with quran-asr-small and 75 with tawqit-small, about half of them unsure, and nobody
+    has checked them.
+  - The figures for tawqit-small on studio passages are from x86 machines, the others
+    from an Apple one; where both were run they agree to a word or two.
+  - tawqit-small is the same network as quran-asr-small and about twice the work of
+    quran-asr-tiny. Redoing the 39 recordings, 4.3 hours of audio, on four threads of a
+    laptop busy with other things, it ran 60 times faster than real time and
+    quran-asr-tiny 75 times.
+
+  `TAWQIT_MODEL=<folder>` runs experiments 2, 3 and 7 with another model; left alone they
+  use quran-asr-tiny.
 - **Whether to train the acoustic model further.** Both faults that step 1 and step 4 work
   around come from the models having been trained on single ayahs. `experiments/exp10_finetune`
   trains quran-asr-small on from its published checkpoint (its author publishes the
@@ -280,10 +308,13 @@ Each number comes from a script under `experiments/`.
   - Seven parts in ten of the sound drawn from the phone clips, not half: no different
     (learners at 58.7% and 84.8%; 100 clips that are not Quran given words).
 
-  Nothing trained is the engine's default: which model that should be is not decided, and
-  the trained one's audio includes EveryAyah recitations, which that site offers for
-  personal use. Still open: the 13 learners' clips, and whether the lateness of the model's
-  own marks can be trained out and not only measured.
+  This model, with its table, is tawqit-small. To make it: `exp10.py` for the data,
+  `train_modal.py` to train and to write `models/full-10000`, `exp03.py compare` for the
+  table, and the three files into `data/vendor/tawqit-small`. It is not published: its
+  audio includes EveryAyah recitations, which that site offers for personal use, and
+  whether a model trained on them may be given out is not settled. Still open: the 13
+  learners' clips, and whether the lateness of the model's own marks can be trained out
+  and not only measured.
 - **Another aligner: Cohere Transcribe 2.** A general speech recogniser (2 billion
   parameters, and 450 million; Apache 2.0; December 2026) that also times the words of a
   text it is given, in 10 ms steps. `experiments/exp11_cohere` gives it the 55 quiet
@@ -325,7 +356,7 @@ plays that. Anyone using the timings with the original files needs to check this
 
 | What | From | Licence |
 |---|---|---|
-| Acoustic model | [Abdou/quran-asr-tiny](https://huggingface.co/Abdou/quran-asr-tiny); its larger sibling [quran-asr-small](https://huggingface.co/Abdou/quran-asr-small) is fetched too | MIT |
+| Acoustic models | [Abdou/quran-asr-tiny](https://huggingface.co/Abdou/quran-asr-tiny) and its larger sibling [quran-asr-small](https://huggingface.co/Abdou/quran-asr-small), from which tawqit-small is trained | MIT |
 | Quran text | [fawazahmed0/quran-api](https://github.com/fawazahmed0/quran-api), `ara-quranuthmanihaf` | Unlicense |
 | Tajweed rules | [cpfair/quran-tajweed](https://github.com/cpfair/quran-tajweed) | CC BY 4.0 |
 | Text the tajweed rules index | [Tanzil](https://tanzil.net) Uthmani text | CC BY 3.0, no changes allowed |

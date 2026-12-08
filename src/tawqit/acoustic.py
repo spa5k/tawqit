@@ -23,7 +23,8 @@ HEARD = 0.5  # a breath is believed if the windows over it wrote at least this s
 # reciters and checked on four others, less the 30 ms by which that aligner is early itself;
 # the last six of each rest on under 60 words. Hissing and voiceless sounds are marked
 # late; nasals, r and q as they begin, or before. The larger model marks everything some
-# 20 ms sooner than the smaller.
+# 20 ms sooner than the smaller. A model trained here (tawqit-small) carries its own table,
+# made the same way, in a delays.json beside it.
 LEAD_S = {
     "quran-asr-tiny": {
         "ء": -0.006, "ا": -0.003, "ب": 0.040, "ت": 0.051, "ج": 0.011, "ح": 0.037, "خ": 0.056, "د": 0.016,
