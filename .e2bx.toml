@@ -1,0 +1,10 @@
+# e2bx: run this repo's experiments in E2B sandboxes. See ~/Developer/e2bx/README.md.
+bake = true                     # template e2bx-quran-align holds the data below + synced venv
+setup = "uv sync --frozen"
+include = [
+  "data/audio/retasy/clips",
+  "data/audio/retasy/index.json",
+  "data/text",
+  "data/vendor/quran-asr-tiny",
+]
+out = ["data/exp07"]

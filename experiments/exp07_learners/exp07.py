@@ -178,11 +178,27 @@ def _one(job: tuple[int, dict]) -> dict:
 
 def run() -> None:
     index = json.loads((AUDIO / "index.json").read_text(encoding="utf-8"))
-    with Pool(12, initializer=_init) as pool:
-        done = pool.map(_one, list(enumerate(index)), chunksize=16)
+    # Split across machines by `e2bx par`: shard k of n takes every n-th clip and writes its own file.
+    shard, shards = int(os.environ.get("E2BX_SHARD", 0)), int(os.environ.get("E2BX_SHARDS", 1))
+    jobs = list(enumerate(index))[shard::shards]
+    with Pool(12 if shards == 1 else os.cpu_count(), initializer=_init) as pool:
+        done = pool.map(_one, jobs, chunksize=16)
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "results.json").write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
+    name = "results.json" if shards == 1 else f"results.shard-{shard:02d}-of-{shards:02d}.json"
+    (OUT / name).write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
     print(f"{len(done)} clips; {sum(r['error'] is not None for r in done)} could not be read")
+
+
+def merge() -> None:
+    """Join the shard files of a split run into results.json, in clip order."""
+    parts = sorted(OUT.glob("results.shard-*.json"))
+    done = sorted((r for p in parts for r in json.loads(p.read_text(encoding="utf-8"))), key=lambda r: r["i"])
+    if [r["i"] for r in done] != list(range(len(done))):
+        sys.exit(f"{len(parts)} shard files hold {len(done)} clips, with gaps or repeats")
+    (OUT / "results.json").write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
+    for p in parts:
+        p.unlink()
+    print(f"{len(done)} clips from {len(parts)} shards")
 
 
 # ---------------------------------------------------------------- report
@@ -303,4 +319,4 @@ def report() -> None:
 
 
 if __name__ == "__main__":
-    {"fetch": fetch, "run": run, "report": report}[sys.argv[1]]()
+    {"fetch": fetch, "run": run, "merge": merge, "report": report}[sys.argv[1]]()
