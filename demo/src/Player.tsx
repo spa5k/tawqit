@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { audioUrl, clock, type Join, pretty, type Recording, type Rule, RULES, surahName, type Word } from "./api";
 import { Lane, Readout, Scrubber, type Sounding, Transport, useSamples } from "./Dock";
-import { apartOf, blocksOf, checksOf, keptOf, lastAt, lineAt, linesOf, ms, refOf, type Row, rowsOf, statsOf, tiesOf, unsure, withTimesOf, wordAt } from "./model";
+import { apartOf, blocksOf, checksOf, keptOf, lastAt, lineAt, linesOf, ms, refOf, type Row, rowsOf, statsOf, tiesOf, theirsOf, theirWordAt, unsure, wordAt } from "./model";
 import { Side, type Tab } from "./Side";
 
 const SPANS = [5, 8, 12]; // seconds of sound the line can show
@@ -24,22 +24,18 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
   const [tab, setTab] = createSignal<Tab>("joins");
   const [sound, setSound] = createSignal(() => props.recording.seconds <= LONG_S);
 
-  // Whose timings the page follows, where the recording has someone else's as well as the engine's.
-  const [theirs, setTheirs] = createSignal(() => (props.recording.name, false));
+  // Whether someone else's timings of the recording are shown beside the engine's, where it has them.
+  const [both, setBoth] = createSignal(() => (props.recording.name, false));
 
   const name = () => props.recording.name;
   const reference = () => props.recording.reference;
-  const following = () => (theirs() ? reference() : undefined);
-  const words = createMemo(() => (following() ? withTimesOf(props.recording.words, following()!) : props.recording.words));
-  const joins = createMemo(() => (following() ? [] : (props.recording.joins ?? [])));
+  const words = createMemo(() => props.recording.words);
+  const joins = createMemo(() => props.recording.joins ?? []);
   const ties = createMemo(() => tiesOf(words(), joins()));
-  const blocks = createMemo(() => blocksOf(words(), ties(), following() ? [] : (props.recording.stops ?? [])));
+  const blocks = createMemo(() => blocksOf(words(), ties(), props.recording.stops ?? []));
   const apart = createMemo(() => apartOf(props.recording.words, reference()));
-  // The other one's words, drawn under the line: the reference's, or the engine's when theirs is followed.
-  const other = createMemo(() =>
-    !reference() ? undefined : theirs() ? props.recording.words.map((w): [number, number] => [w.start, w.end]) : reference()!.words,
-  );
-  const otherName = () => (theirs() ? "the engine" : (reference()?.source ?? ""));
+  const other = createMemo(() => (both() ? reference() : undefined));
+  const theirs = createMemo(() => (other() ? theirsOf(other()!) : undefined));
   const rows = createMemo(() => rowsOf(props.recording, blocks()));
   const stats = createMemo(() => statsOf(props.recording, blocks()));
   const checks = createMemo(() => checksOf(props.recording, blocks()));
@@ -47,6 +43,8 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
   const doubts = createMemo(() => words().filter(unsure).map((w) => w.start));
 
   const current = createMemo(() => wordAt(words(), time()));
+  // The word the other timings have sounding now: often not the engine's.
+  const theirCurrent = createMemo(() => (theirs() ? theirWordAt(theirs()!, time()) : -1));
   const lines = createMemo(() => linesOf(words(), span()));
   const line = createMemo(() => lines()[lineAt(lines(), time())]);
   const samples = useSamples(name, sound);
@@ -156,6 +154,16 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
     },
   );
 
+  // The other timings' word is marked in the text as well, in their colour, beside the engine's.
+  createEffect(
+    () => theirCurrent(),
+    (index) => {
+      const el = index < 0 ? null : document.getElementById(`w${index}`);
+      el?.classList.add("theirs");
+      return () => el?.classList.remove("theirs");
+    },
+  );
+
   // The address is given to the player once it is on the page. Written into the markup, the
   // first recording shown failed to load in Chrome ("Media load rejected by URL safety check")
   // and did not play until another was chosen and it was chosen again.
@@ -248,8 +256,8 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
         <div class="switches">
           <Show when={reference()}>
             {(r) => (
-              <label title={`Follow the recitation by ${r().source}'s word timings, not the engine's. They time words only, not letters. The line at the foot draws both.`}>
-                <input type="checkbox" checked={theirs()} onChange={(e) => setTheirs(e.currentTarget.checked)} /> {r().source}'s timings
+              <label title={`Show ${r().source}'s word timings beside the engine's: its word marked in the text, and its words on a line of their own at the foot`}>
+                <input type="checkbox" checked={both()} onChange={(e) => setBoth(e.currentTarget.checked)} /> {r().source}'s timings
               </label>
             )}
           </Show>
@@ -378,12 +386,12 @@ export function Player(props: { recording: Recording; library: boolean; onLibrar
           samples={samples()}
           tajweed={tajweed()}
           other={other()}
-          otherName={otherName()}
+          otherNow={theirCurrent()}
           onSeek={seek}
         />
         <Readout
-          other={other()?.[current()] ?? undefined}
-          otherName={otherName()}
+          other={other()}
+          otherNow={theirCurrent()}
           words={words()}
           time={time()}
           current={current()}

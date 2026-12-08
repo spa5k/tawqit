@@ -227,9 +227,10 @@ as well, and again every word was found:
   segment for 1,551 of the words (2%); al-Fatiha's first ayah is one segment. Its timings
   are fetched to be compared and are not kept in this repository.
 
-The page shows both for these recordings: a switch follows the recitation by quran.com's
-timings, the line at the foot draws the other's words as brackets under the words, and a
-list goes through the words whose starts are furthest apart. An entry at the head of the
+The page shows both for these recordings. A switch puts quran.com's timings beside the
+engine's: in the text the word quran.com has sounding is underlined as the engine's is
+boxed, the line at the foot gives quran.com's words a row of their own under the engine's,
+and a list goes through the words whose starts are furthest apart. An entry at the head of the
 list shows all of them together: a stretch of sound as each side times it, both against
 where the sound stops, the gap through the longest recordings, and every surah's own gap.
 

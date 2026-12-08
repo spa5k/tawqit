@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { audioUrl, clock, countsFor, type Join, RULES, type Word } from "./api";
+import { audioUrl, clock, countsFor, type Join, RULES, type Word, type Reference } from "./api";
 import { type Block, type Line, ms, refOf, unsure } from "./model";
 
 /** What stays at the foot of the window while the text scrolls: the line being recited drawn
@@ -104,8 +104,8 @@ export function Lane(props: {
   sounding: Sounding | null;
   samples: Float32Array | null;
   tajweed: boolean;
-  other?: ([number, number] | null)[]; // someone else's start and end for each word, to draw under ours
-  otherName?: string;
+  other?: Reference; // someone else's timings of the same words, given a line of their own
+  otherNow?: number; // the word those have sounding now
   onSeek: (time: number) => void;
 }) {
   let lane!: HTMLDivElement;
@@ -122,6 +122,18 @@ export function Lane(props: {
     if (!line) return [];
     const out: number[] = [];
     for (let i = line.first; i < props.words.length && props.words[i].start < line.to; i++) out.push(i);
+    return out;
+  });
+  // The other timings' words in the same stretch: they can be a second and more from the engine's.
+  const theirs = createMemo(() => {
+    const line = props.line;
+    const spans = props.other?.words;
+    if (!line || !spans) return [];
+    const out: number[] = [];
+    for (let i = Math.max(line.first - 20, 0); i < props.words.length && props.words[i].start < line.to + 4; i++) {
+      const span = spans[i];
+      if (span && span[1] > line.from && span[0] < line.to) out.push(i);
+    }
     return out;
   });
   const ties = createMemo(() => {
@@ -200,19 +212,22 @@ export function Lane(props: {
         </For>
         <Show when={props.other}>
           {(other) => (
-            <For each={shown()} keyed={(i) => i}>
-              {(i) => (
-                <Show when={other()[i()]}>
-                  {(span) => (
-                    <span
-                      class="lane-other"
-                      style={box(span()[0], span()[1])}
-                      title={`${props.otherName}: ${span()[0].toFixed(2)}–${span()[1].toFixed(2)} s · starts ${signed(span()[0] - props.words[i()].start)} and ends ${signed(span()[1] - props.words[i()].end)} against the word above`}
-                    />
-                  )}
-                </Show>
-              )}
-            </For>
+            <>
+              <For each={theirs()} keyed={(i) => i}>
+                {(i) => (
+                  <span
+                    class={["lane-other", { now: i() === props.otherNow }]}
+                    dir="rtl"
+                    style={box(other().words[i()]![0], other().words[i()]![1])}
+                    title={`${other().source}: ${refOf(props.words[i()])} at ${other().words[i()]![0].toFixed(2)}–${other().words[i()]![1].toFixed(2)} s · its start is ${signed(other().words[i()]![0] - props.words[i()].start)} from the engine's, its end ${signed(other().words[i()]![1] - props.words[i()].end)}`}
+                  >
+                    {props.words[i()].text}
+                  </span>
+                )}
+              </For>
+              <span class="lane-tag ours">tawqit</span>
+              <span class="lane-tag theirs">{other().source}</span>
+            </>
           )}
         </Show>
         <For each={ties()}>
@@ -241,8 +256,8 @@ export function Lane(props: {
 
 /** One line of words about what is sounding now. It keeps its height whatever it says. */
 export function Readout(props: {
-  other?: [number, number]; // someone else's start and end for the word being recited
-  otherName?: string;
+  other?: Reference; // someone else's timings of the same words
+  otherNow?: number; // the word those have sounding now
   words: Word[];
   time: number;
   current: number;
@@ -255,6 +270,11 @@ export function Readout(props: {
   onSpan: (seconds: number) => void;
 }) {
   const word = () => props.words[props.current];
+  const theirs = () => {
+    const i = props.otherNow ?? -1;
+    const span = i < 0 ? null : props.other?.words[i];
+    return span ? { word: props.words[i], span } : undefined;
+  };
   const part = () => {
     const s = props.sounding;
     return s && !s.join ? props.words[s.word]?.parts[s.letter] : undefined;
@@ -272,14 +292,27 @@ export function Readout(props: {
             <span class="muted">
               {w().start.toFixed(2)}–{w().end.toFixed(2)} s · {ms(w().end - w().start)} · confidence {w().confidence.toFixed(2)}
             </span>
-            <Show when={props.other}>
-              {(o) => (
-                <span class="other" title={`${props.otherName} has this word at ${o()[0].toFixed(2)}–${o()[1].toFixed(2)} s`}>
-                  {props.otherName}: start {signed(o()[0] - w().start)} · end {signed(o()[1] - w().end)}
-                </span>
+          </>
+        )}
+      </Show>
+      <Show when={props.other}>
+        {(o) => (
+          <span class="other" title={`What ${o().source} has sounding now, and how far its times for that word are from the engine's`}>
+            <b>{o().source}</b>
+            <Show when={theirs()} fallback={<span>between words</span>}>
+              {(t) => (
+                <>
+                  <span>{refOf(t().word)}</span>
+                  <span class="ar small" dir="rtl">
+                    {t().word.text}
+                  </span>
+                  <span>
+                    {t().span[0].toFixed(2)}–{t().span[1].toFixed(2)} s · start {signed(t().span[0] - t().word.start)} · end {signed(t().span[1] - t().word.end)}
+                  </span>
+                </>
               )}
             </Show>
-          </>
+          </span>
         )}
       </Show>
       <span class="sounding">

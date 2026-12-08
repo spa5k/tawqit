@@ -135,17 +135,24 @@ export function agreement(apart: number[], limits: number[]): { median: number; 
   return { median: sizes[sizes.length >> 1], within: limits.map((limit) => sizes.filter((s) => s <= limit).length / sizes.length) };
 }
 
-/** The same words with a reference's times in place of the engine's, to follow the recitation by
- *  theirs. A reference times words only: no letters, and a word it has nothing for gets no time. */
-export function withTimesOf(words: Word[], reference: Reference): Word[] {
-  let last = 0;
-  return words.map((w, i) => {
-    const theirs = reference.words[i];
-    const start = theirs ? Math.max(theirs[0], last) : last;
-    const end = theirs ? Math.max(theirs[1], start) : last;
-    last = end;
-    return { ...w, start, end, fine: false, parts: w.parts.map((p) => ({ ...p, start: null, end, held: null, sound: null })) };
-  });
+/** A reference's words in the order they begin, to find the one it has sounding at a moment. */
+export type Theirs = { starts: Float64Array; ends: Float64Array; words: Int32Array };
+
+export function theirsOf(reference: Reference): Theirs {
+  const rows = reference.words.flatMap((span, i) => (span ? [[span[0], span[1], i]] : [])).sort((a, b) => a[0] - b[0]);
+  return { starts: Float64Array.from(rows, (r) => r[0]), ends: Float64Array.from(rows, (r) => r[1]), words: Int32Array.from(rows, (r) => r[2]) };
+}
+
+/** The word a reference has sounding at `time`, as an index into the recording's words, or -1. */
+export function theirWordAt(theirs: Theirs, time: number): number {
+  let lo = 0;
+  let hi = theirs.starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (theirs.starts[mid] <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 && theirs.ends[lo - 1] > time ? theirs.words[lo - 1] : -1;
 }
 
 /** The word being spoken at `time`, or -1 in a pause. */

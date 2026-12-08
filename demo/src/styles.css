@@ -1186,18 +1186,59 @@ kbd {
   }
 }
 .lane.compared {
-  height: 146px;
+  height: 176px;
 }
 .lane-other {
   position: absolute;
-  top: 85px;
-  height: 9px;
+  top: 88px;
+  height: 32px;
   box-sizing: border-box;
-  border: 1.5px solid var(--other);
-  border-top: 0;
-  border-radius: 0 0 4px 4px;
+  overflow: hidden;
+  border-right: 1.5px solid var(--bg);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--other) 20%, transparent);
+  color: color-mix(in srgb, var(--ink) 75%, var(--other));
+  font: 20px/32px var(--quran);
+  text-align: center;
+  white-space: nowrap;
+}
+.lane-other.now {
+  background: color-mix(in srgb, var(--other) 55%, transparent);
+  color: var(--ink);
+}
+/* Which line of words is whose. */
+.lane-tag {
+  position: absolute;
+  left: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg);
+  font: 600 10px/15px var(--mono);
+  pointer-events: none;
+}
+.lane-tag.ours {
+  top: 3px;
+  color: var(--accent);
+}
+.lane-tag.theirs {
+  top: 96px;
+  color: var(--other);
+}
+/* The word the other timings have sounding, in the text: theirs is underlined, the engine's boxed. */
+.word.theirs {
+  background: color-mix(in srgb, var(--other) 16%, transparent);
+  box-shadow: inset 0 -3px 0 var(--other);
+}
+.word.now.theirs {
+  background: var(--accent-soft);
+  box-shadow:
+    inset 0 -3px 0 var(--other),
+    inset 0 0 0 1.5px var(--accent);
 }
 .readout .other {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   color: var(--other);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
