@@ -161,7 +161,10 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
    are taken from the model's letter marks, corrected for how late it marks each kind of sound.
    The end of a word before a long pause is often marked late, in the pause or as the next
    word begins; such letters are recognised by being marked where nothing sounds, and are
-   not held against the word.
+   not held against the word. A silence is not always a pause: a doubled stop is held
+   closed for a quarter of a second and more ("rabbi", "hatta"). A silence with letters of
+   one word marked on both sides of it is taken for that, and parts no words; in the test
+   passages that is one silence in nine of those beside a word boundary.
 
 ## Measured so far
 

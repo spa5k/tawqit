@@ -79,7 +79,8 @@ def late(
 def snapped(
     wave: np.ndarray, aligned: Aligned, corpus: Corpus | None = None,
     *, lead_s: dict[str, float] | None = None, quiet: tuple[np.ndarray, np.ndarray] | None = None,
-    min_gap_s: float = 0.15, slack_s: float = 0.06, min_run_s: float = 0.06, room_s: float = 0.15, **detector,
+    min_gap_s: float = 0.15, slack_s: float = 0.06, min_run_s: float = 0.06, room_s: float = 0.15,
+    closures: bool = True, **detector,
 ) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
     """Word edges moved to the edges of the silences around them.
 
@@ -95,7 +96,20 @@ def snapped(
     word's second letter, or, where its last letters were marked late (see `late`), if it
     is the silence they were marked in or a later one.
 
-    `quiet` is the silences, for a caller that has found them already (`pauses`).
+    Not every silence is a pause. A stop is held closed before it is let go, a doubled one
+    for a quarter of a second and more ("rabbi", "hatta", the qaf that ends "bil-haqq"),
+    and nothing sounds meanwhile. Such a silence has letters of one word marked on both
+    sides of it: it begins after the second word's first letter was marked, or it ends
+    before the first word's last letter was (one not marked late). It is inside that word
+    and parts nothing. Of the silences of 0.15 s or more next to a word boundary in the
+    test passages, one in nine is of this kind; a phone-level aligner agrees for 52 of 55.
+
+    Where the sound only begins after the letters of the first word or two were marked, a
+    word would be left no time at all: the time from there to the next word's second
+    letter is then shared out by their letters.
+
+    `quiet` is the silences, for a caller that has found them already (`pauses`), and
+    `closures=False` takes every silence for a pause, as a way of measuring the difference.
     """
     n = aligned.first.shape[0]
     starts = aligned.first * FRAME_S
@@ -109,7 +123,11 @@ def snapped(
     quiet_from, quiet_to = quiet
     # A silence ending the word starts no earlier than this: after its next-to-last letter,
     # or with the silence its last letters were marked in, if they were marked late.
-    after = np.minimum(aligned.penult * FRAME_S - slack_s, late(aligned, quiet, slack_s=slack_s, room_s=room_s)[1])
+    behind, since = late(aligned, quiet, slack_s=slack_s, room_s=room_s)
+    after = np.minimum(aligned.penult * FRAME_S - slack_s, since)
+    # When each word's last letter was marked, of those not marked late: a silence over by then is inside the word.
+    said = np.array([marks[len(marks) - 1 - int(k)] for marks, k in zip(aligned.letters, behind)]) * FRAME_S
+    begun = (aligned.first + 1) * FRAME_S  # and one that begins once a word's first letter is marked is inside that
     before = (aligned.second + 1) * FRAME_S + slack_s  # a silence opening the word ends no later
     single = aligned.second == aligned.first
     before = np.where(single, (aligned.first + 1) * FRAME_S + slack_s, before)
@@ -118,7 +136,10 @@ def snapped(
     last_s, next_s = (aligned.last[:-1] + 1) * FRAME_S, aligned.first[1:] * FRAME_S
     taken = np.zeros(max(n - 1, 0), dtype=bool)
     for q0, q1 in zip(quiet_from, quiet_to):
-        fits = np.flatnonzero((after[:-1] <= q0) & (before[1:] >= q1))
+        fits = (after[:-1] <= q0) & (before[1:] >= q1)
+        if closures:
+            fits &= (said[:-1] < q1) & (begun[1:] > q0)
+        fits = np.flatnonzero(fits)
         if fits.size == 0:
             continue
         i = int(fits[np.abs((last_s[fits] + next_s[fits]) / 2 - (q0 + q1) / 2).argmin()])
@@ -131,4 +152,11 @@ def snapped(
     closing = (quiet_from >= after[-1]) & (quiet_from <= (aligned.last[-1] + 1) * FRAME_S + 8.0)
     if closing.any():
         ends[-1] = quiet_from[closing].min()
+    for i in range(n - 1):
+        if ends[i] <= starts[i]:  # a word given no time: its letters were marked before its sound began
+            second = aligned.second[i + 1] * FRAME_S
+            until = second if starts[i] < second < ends[i + 1] else ends[i + 1]
+            if until > starts[i]:
+                share = len(aligned.letters[i])
+                ends[i] = starts[i + 1] = starts[i] + (until - starts[i]) * share / (share + 1)
     return starts, np.maximum(ends, starts + 0.01)
