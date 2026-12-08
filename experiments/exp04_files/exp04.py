@@ -6,6 +6,7 @@ Prints what was found in each file and writes the timed words next to the result
 """
 
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -19,7 +20,8 @@ from tawqit.track import transcribe
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
-MODEL = DATA / "vendor" / "quran-asr-tiny"
+# Another acoustic model with the same alphabet can be tried by naming its folder in TAWQIT_MODEL.
+MODEL = Path(os.environ.get("TAWQIT_MODEL") or DATA / "vendor" / "quran-asr-tiny")
 OUT = DATA / "exp04"
 
 

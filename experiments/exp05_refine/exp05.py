@@ -29,7 +29,8 @@ from tawqit.signal import activity  # noqa: E402
 from tawqit.track import transcribe  # noqa: E402
 
 DATA = exp02.DATA
-OUT = DATA / "exp05"
+# quran-asr-tiny's run is in data/exp05; another model's (TAWQIT_MODEL) in a folder of its own.
+OUT = DATA / ("exp05" if exp02.MODEL.name == "quran-asr-tiny" else f"exp05_{exp02.MODEL.name}")
 REFERENCE = DATA / "text" / "quran-transcript" / "uthmani.xml"
 
 
@@ -57,7 +58,7 @@ def _jobs() -> list[tuple[int, dict]]:
 def prepare() -> None:
     shutil.rmtree(OUT / "corpus", ignore_errors=True)
     OUT.mkdir(parents=True, exist_ok=True)
-    with Pool(14, initializer=_init) as pool:
+    with Pool(exp02.PROCS, initializer=_init) as pool:
         done = pool.map(_track, _jobs())
     tracked = {str(i): {"reciter": r, "words": w, "groups": g} for i, r, w, g in done}
     (OUT / "tracked.json").write_text(json.dumps(tracked, ensure_ascii=False), encoding="utf-8")

@@ -14,6 +14,7 @@ engine found.
 """
 
 import json
+import os
 import subprocess
 import sys
 import urllib.request
@@ -28,7 +29,8 @@ from tawqit.text import Corpus
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
-MODEL = DATA / "vendor" / "quran-asr-tiny"
+# Another acoustic model with the same alphabet can be tried by naming its folder in TAWQIT_MODEL.
+MODEL = Path(os.environ.get("TAWQIT_MODEL") or DATA / "vendor" / "quran-asr-tiny")
 DEMO = DATA / "demo"
 
 # QuranicAudio path, what it is. The surah is the file's number.

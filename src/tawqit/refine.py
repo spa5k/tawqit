@@ -34,6 +34,7 @@ PAD_S = 0.2  # silence kept around a group, for the aligner to settle in
 # speech starts after a silence (experiment 3), 30 ms in both.
 SHIFT_S = 0.03
 EDGE_DOUBT_S = 0.5  # how far inside the engine's edge the aligner's must be to prompt a second look
+MIN_WORD_S = 0.02  # no word is left shorter than this
 LULL_LEVEL = 0.16
 LULL_S = 0.12
 BURST_RISE = 0.3  # a jump this large in sound activity within 30 ms
@@ -324,18 +325,26 @@ def merge(
             if k:
                 word["start"] = round(edges[k - 1], 3)
             elif activity is not None and a + shift - word["start"] > EDGE_DOUBT_S:
-                word["start"] = round(_lull(activity, word["start"], a + shift + 0.1, last=True) or word["start"], 3)
+                found = _lull(activity, word["start"], a + shift + 0.1, last=True)
+                # Never so late that the word has no time left before the next one.
+                if found and found < (edges[0] if len(members) > 1 else word["end"]) - MIN_WORD_S:
+                    word["start"] = round(found, 3)
+            # Where the engine's start was kept and the aligner has the whole word over by
+            # then, the two disagree on where the word is at all. Its end from the one and
+            # its start from the other left it 20 ms long: it keeps the engine's times.
+            apart = b + shift <= word["start"] + MIN_WORD_S
             if k + 1 < len(members):
                 # The aligner may have found a short gap after the word; keep it, but never
                 # let the word run past where the next one starts.
                 # A word that shares a doubled sound with the next ends in the middle of it.
-                end = edges[k] if k in halved else min(b + shift, edges[k])
-                word["end"] = round(max(end, word["start"] + 0.02), 3)
-            elif activity is not None and word["end"] - (b + shift) > EDGE_DOUBT_S:
+                end = edges[k] if k in halved or apart else min(b + shift, edges[k])
+                word["end"] = round(max(end, word["start"] + MIN_WORD_S), 3)
+            elif not apart and activity is not None and word["end"] - (b + shift) > EDGE_DOUBT_S:
                 found = _lull(activity, b + shift - 0.3, word["end"], last=False)
                 # No lull at all: another voice may have come straight in on top of the fade.
                 found = found or _burst(activity, b + shift - 0.15, min(b + shift + 0.6, word["end"]))
-                word["end"] = round(max(found or word["end"], word["start"] + 0.02), 3)
+                if found and found > word["start"] + MIN_WORD_S:
+                    word["end"] = round(found, 3)
             mine = said[k]
             runs = _vowels_with_their_letters(assign(word["text"], [p[2] for p in mine]), mine)
             rules = word.get("rules") or []
@@ -381,11 +390,14 @@ def merge(
                 held[taking[0]], kinds[taking[0]] = round(end - start, 3), "nasal"
             if k - 1 in halved and held:
                 held[0], kinds[0] = round(halved[k - 1][1] - halved[k - 1][0], 3), "nasal"
+            if apart:
+                starts, held, kinds = word["coarse_letters"], [None] * len(starts), [None] * len(starts)
             word["letters"] = [round(min(max(t, word["start"]), word["end"]), 3) for t in starts]
             word["held"] = held
             word["sound"] = kinds
-            word["fine"] = True
-            done += 1
+            word["fine"] = not apart
+            done += not apart
+            kept += apart
     return {"refined": done, "left as they were": skipped, "boundaries left to the engine": kept}
 
 

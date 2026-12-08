@@ -11,6 +11,7 @@ Quran with no hint of surah or ayah.
 """
 
 import json
+import os
 import random
 import sys
 import time
@@ -29,10 +30,14 @@ from tawqit.text import Corpus
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
-MODEL = DATA / "vendor" / "quran-asr-tiny"
+# Another acoustic model with the same alphabet can be tried by naming its folder in TAWQIT_MODEL;
+# its results are kept apart from quran-asr-tiny's.
+MODEL = Path(os.environ.get("TAWQIT_MODEL") or DATA / "vendor" / "quran-asr-tiny")
+PROCS = int(os.environ.get("TAWQIT_PROCS") or 14)  # fewer on a machine that must stay cool
 TEXT = DATA / "text" / "hafs_uthmani.json"
 AUDIO = DATA / "audio" / "everyayah"
 OUT = DATA / "exp01"
+RESULTS = OUT / ("results.jsonl" if MODEL.name == "quran-asr-tiny" else f"results.{MODEL.name}.jsonl")
 
 # None of these folders is in quran-asr-tiny's training list (code/config/full.yaml). The first
 # two are its own held-out test reciters at another bitrate; the rest it never saw at all.
@@ -201,7 +206,7 @@ def _run_passage(job: tuple[int, dict]) -> list[dict]:
 def run() -> None:
     passages = json.loads((OUT / "passages.json").read_text())
     started = time.time()
-    with Pool(14, initializer=_init) as pool, (OUT / "results.jsonl").open("w") as out:
+    with Pool(PROCS, initializer=_init) as pool, RESULTS.open("w") as out:
         clips = 0
         for done, rows in enumerate(pool.imap_unordered(_run_passage, list(enumerate(passages))), start=1):
             for row in rows:
@@ -255,7 +260,7 @@ def _table(rows: list[dict], key: str, order: list) -> None:
 
 
 def report() -> None:
-    rows = [json.loads(line) for line in (OUT / "results.jsonl").open()]
+    rows = [json.loads(line) for line in RESULTS.open()]
     audit_path = OUT / "audit.json"
     if audit_path.exists():
         # Passages built from a source file that does not hold the ayah its name says.

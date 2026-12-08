@@ -37,9 +37,10 @@ ALONE_LETTERS = 25  # a piece shorter than this cannot start a passage by itself
 # or ayahs to look in: (letters, score) with no such hint, and with one.
 ONLY = (10, 0.9)
 ONLY_HINTED = (8, 0.8)
-# Each formula in the model's letters, and how many letters may differ. Ayah 16:98 differs from
-# the isti'adha by five, so three keeps the two apart.
-FORMULAS = [("اعوذباللهمنالشيطنالرجيم", 3), ("صدقاللهالعظيم", 2)]
+# Each formula in the model's letters, how many letters may differ, and the words of the Quran
+# it must not be taken for. Ayah 16:98 ends "fasta'idh billahi mina sh-shaytani r-rajim": all
+# of the isti'adha but its first word, and two letters from that.
+FORMULAS = [("اعوذباللهمنالشيطنالرجيم", 3, "فاستعذباللهمنالشيطنالرجيم"), ("صدقاللهالعظيم", 2, None)]
 AHEAD_LETTERS = 1500  # how far past the last piece the next one is looked for first
 BEHIND_LETTERS = 300  # and how far before its end, for a reciter who went back
 MARGIN_LETTERS = 100  # text offered to the alignment on each side of where a piece was located
@@ -119,14 +120,17 @@ def _formulas(letters: str, frames: np.ndarray) -> list[tuple[int, int]]:
     the isti'adha before it and "sadaqa Allahu al-azim" after it. Left in, each would be
     explained with look-alike words from a nearby ayah."""
     found = []
-    for formula, allowed in FORMULAS:
+    for formula, allowed, alike in FORMULAS:
         text, offset = letters, 0
         while len(text) >= len(formula) - allowed:
             hit = edlib.align(formula, text, mode="HW", task="locations", k=allowed)
             if hit["editDistance"] < 0:
                 break
             a, b = hit["locations"][0]
-            found.append((int(frames[offset + a]), int(frames[offset + b])))
+            # Read with the letters before it, it may be the Quran's own words, and nearer to them.
+            ending = letters[max(offset + a - len(alike), 0) : offset + b + 1] if alike else ""
+            if not alike or edlib.align(alike, ending, mode="HW", task="distance")["editDistance"] >= hit["editDistance"]:
+                found.append((int(frames[offset + a]), int(frames[offset + b])))
             text, offset = text[b + 1 :], offset + b + 1
     return found
 
@@ -355,7 +359,7 @@ def transcribe(
             continue
         inside = max(
             1 - edlib.align(letters[k], formula, mode="HW", task="distance")["editDistance"] / len(letters[k])
-            for formula, _ in FORMULAS
+            for formula, _, _ in FORMULAS
         )
         if inside >= located[k].score:
             mine = greedy.frames[(greedy.frames >= spans[k][0] / FRAME_S) & (greedy.frames < spans[k][1] / FRAME_S)]
@@ -396,7 +400,21 @@ def transcribe(
             # Its neighbours leave more text open than this much sound could hold. Offered
             # that much, speech that is not Quran finds look-alike words somewhere in it:
             # the end of a basmala was read as two words of the ayah that followed.
-            continue
+            if before is not None and after is not None:
+                continue
+            # With a passage on one side only, whatever Quran the piece holds is next to that
+            # passage: it is offered as much of the text there as its sound could hold. (The
+            # opening of a surah, with a translator speaking before and after it, is such a
+            # piece; nothing placed it, and its ayah was lost.)
+            room = (f1 - f0) // 3  # letters to either side of where that passage meets it
+            edge = after.letter_start if after is not None else before.letter_end
+            a, b = max(a, edge - room), min(b, edge + room)
+            while a > 0 and corpus.letter_word[a - 1] == corpus.letter_word[a]:
+                a -= 1
+            while b + 1 < len(corpus.letters) and corpus.letter_word[b + 1] == corpus.letter_word[b]:
+                b += 1
+            if token_count(corpus, a, b) > f1 - f0:
+                continue
         part = align(log_probs[f0:f1], corpus, a, b, free_ends=True, other_cost=OTHER_COST)
         if part is None:
             continue

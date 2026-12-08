@@ -168,42 +168,54 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
 
 ## Measured so far
 
-These figures are for quran-asr-tiny, the model a fresh copy has. What tawqit-small changes
-is under [which acoustic model](#what-is-not-known); placing short clips and the finer
-timing have not been measured again with it.
+These figures are with tawqit-small. The two published models are set beside it under
+[which acoustic model](#what-is-not-known).
 
-On 238 passages from 8 reciters the model was not trained on, each given with no hints:
+On 238 passages from 8 reciters no model here was trained on, each given with no hints:
 
-- 99.89% of words found (10,947 of 10,959), none placed in the wrong passage.
+- 99.96% of words found (10,955 of 10,959), none placed in the wrong passage.
 - Ayah starts and ends, and word edges at a mid-ayah pause, within 20 ms of where the sound
-  starts or stops for 86–94% of edges on clean audio (80–89% with 10 dB background noise).
+  starts or stops for 87–94% of edges on clean audio (81–88% with 10 dB background noise).
   Truth here is read from the signal, on the 55 passages quiet enough to allow it.
-- Words spoken with no pause before them: about 20 ms median error with the engine alone and
-  8 ms with the finer timing (50% and 80% within 20 ms), checked only on words that begin with
-  a hissing sound.
-- Letters inside a word, checked the same way: 16 ms median alone, 7 ms with the finer timing.
-- Clips of 10 seconds or more are placed correctly 97–98% of the time and wrongly 0.3–0.6%; clips of
-  3 to 5 seconds are often ambiguous, and the ambiguity is reported.
-- About 120 times faster than real time on four CPU threads (six recordings of 5 to 26
+- Words spoken with no pause before them: 15 ms median error with the engine alone and
+  8 ms with the finer timing (64% and 83% within 20 ms), checked only on words that begin
+  with a hissing sound.
+- Letters inside a word, checked the same way: 15 ms median alone, 7 ms with the finer
+  timing (62% and 87% within 20 ms).
+- Clips of 10 seconds or more are placed correctly 98.6% of the time and wrongly 0.3%; clips
+  of 3 to 5 seconds are often ambiguous, and the ambiguity is reported.
+- About 100 times faster than real time on four CPU threads (twelve recordings of 3 to 39
   minutes on a laptop).
 
-Six full recordings from QuranicAudio (two studio, two live taraweeh, two with an English
-translation read between ayahs) come out with every ayah in order and every word found.
+Twelve recordings from QuranicAudio (studio, live taraweeh, an English translation read
+between ayahs, a teacher with children repeating after him, another riwayah) come out with
+every ayah they hold and every word of it found; eleven are whole surahs.
+
+A whole Quran: the 114 surahs of Hani ar-Rifai from QuranicAudio, 25.7 hours, each surah given
+with no hint of which it is (`tools/reciter_modal.py`, then `tools/reciter_export.py`):
+
+- Every one of the 77,430 words found, in all 6,236 ayahs, and none placed in another surah.
+- Unsure of 142 words (0.18%). The reciter went back and read again in 352 places.
+- The phone-level aligner timed all but 455 words; those keep the engine's own times.
+- Nothing says how exact these times are: his recordings are not quiet enough to read a
+  truth from. He is one of the eight test reciters above, and no model here trained on him.
+- The run found two faults, since mended. The last word of al-Fatiha, held for eight
+  seconds, was lost where the recording was cut inside it. And the end of 16:98,
+  "fasta'idh billahi mina sh-shaytani r-rajim", was taken for the isti'adha it nearly is.
 
 On 6,828 phone clips by about 1,290 learners who are not Arabic speakers (a public
 crowdsourced set, mostly one ayah of al-Fatiha or of a short surah per clip):
 
 - Of the 808 clips a person judged to be the prompted ayah, with no hint the engine reports the
-  prompted words for 52% and for another 30% offers the prompt among places that fit equally
+  prompted words for 58% and for another 32% offers the prompt among places that fit equally
   well. It placed none anywhere else.
-- Told the surah, it reports the prompted words for 79% (83% of readings judged correct, 75% of
+- Told the surah, it reports the prompted words for 85% (87% of readings judged correct, 83% of
   those judged wrong) and offers the prompt as a choice for another 11%; most of those are
   "ٱلرَّحْمَٰنِ ٱلرَّحِيمِ", which is in two ayahs of al-Fatiha.
 - Of 1,640 clips that should hold no Quran (an isti'adha, the adhan, the tashahhud, clips judged
-  unrelated), it reported words in 60. Going by the letters the model heard, most are people
-  reciting al-Fatiha in answer to another prompt. Four are wrong: an isti'adha placed in 16:98,
-  whose last words it shares; a phrase of the salawat one letter away from 11:73, twice; and
-  an ayah of al-Fatiha placed in 40:65, where the same words occur.
+  unrelated), it reported words in 96. In 78 the prompt was an isti'adha and the words reported
+  are al-Fatiha's: going by the letters the model heard, people reciting al-Fatiha in answer
+  to another prompt. Nobody has listened to them to make sure.
 
 Each number comes from a script under `experiments/`.
 
@@ -228,10 +240,13 @@ Each number comes from a script under `experiments/`.
 
   | | quran-asr-tiny | quran-asr-small | tawqit-small |
   |---|---|---|---|
-  | Studio passages: words found, of 10,959 | 10,947 | 10,937 | 10,955 |
-  | Studio passages: right words it is unsure of | 1.1% | 2.2% | 0.2% |
-  | The same with background noise: ayah ends within 20 ms | 80% | 76% | 81% |
-  | Word starts with no pause, within 20 ms | 48% | 50% | 63% |
+  | Studio passages: words found, of 10,959 | 10,947 | 10,936 | 10,955 |
+  | Studio passages: right words it is unsure of | 1.2% | 2.2% | 0.2% |
+  | The same with background noise: ayah ends within 20 ms | 80% | 75% | 81% |
+  | The same with added echo: words found | 10,850 | 10,905 | 10,955 |
+  | Word starts with no pause, within 20 ms | 48% | 50% | 64% |
+  | An ayah's last letter marked after its sound ended | 9% | 72% | 1% |
+  | Clips of 10 seconds or more placed correctly | 98.0% | | 98.7% |
   | Learners judged to read the prompt: prompt reported, no hint | 52% | 60% | 58% |
   | The same, told the surah | 79% | 85% | 85% |
   | Clips that are not Quran given words, of 1,640 | 60 | 97 | 96 |
@@ -251,15 +266,15 @@ Each number comes from a script under `experiments/`.
   - A taraweeh clip from a phone that gives nothing with quran-asr-tiny gives 74 words
     with quran-asr-small and 75 with tawqit-small, about half of them unsure, and nobody
     has checked them.
-  - The figures for tawqit-small on studio passages are from x86 machines, the others
-    from an Apple one; where both were run they agree to a word or two.
+  - The studio figures for all three are from one run on x86 machines; on an Apple
+    one they differ by a word or two.
   - tawqit-small is the same network as quran-asr-small and about twice the work of
     quran-asr-tiny. Redoing the 39 recordings, 4.3 hours of audio, on four threads of a
     laptop busy with other things, it ran 60 times faster than real time and
     quran-asr-tiny 75 times.
 
-  `TAWQIT_MODEL=<folder>` runs experiments 2, 3 and 7 with another model; left alone they
-  use quran-asr-tiny.
+  `TAWQIT_MODEL=<folder>` runs experiments 1 to 7 with that model; left alone they use
+  quran-asr-tiny, whose results the others are kept apart from.
 - **Whether to train the acoustic model further.** Both faults that step 1 and step 4 work
   around come from the models having been trained on single ayahs. `experiments/exp10_finetune`
   trains quran-asr-small on from its published checkpoint (its author publishes the
@@ -353,6 +368,8 @@ plays that. Anyone using the timings with the original files needs to check this
 - `demo/` — the page (Vite, Solid 2).
 - `tools/fetch_data.py` — downloads what `data/` needs.
 - `tools/refine.py`, `tools/mfa_modal.py`, `tools/mfa_local.py` — the optional finer timing.
+- `tools/reciter_modal.py`, `tools/reciter_export.py` — a reciter's whole Quran, timed on rented
+  machines and written out as one file of ayah and word times.
 - `data/` — not in the repository.
 
 ## Credits and licences of what this builds on
