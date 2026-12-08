@@ -1,8 +1,11 @@
 """Train an acoustic model further, on recitation cut the way the engine cuts it.
 
     python train.py train  --code CODE --init model.pt --data data/exp10 --out data/exp10/run
+    python train.py train  ... --data data/exp10 data/exp10/tlog --mix 0.5 0.5 --rooms data/exp10/rooms.npz
     python train.py blend  --init model.pt --checkpoint data/exp10/run/last.pt --share 0.5 --out blend.pt
     python train.py export --code CODE --checkpoint data/exp10/run/last.pt --to data/vendor/NAME
+    python train.py rooms  --zip rirs_noises.zip --out data/exp10/rooms.npz
+    python train.py pack   --data data/exp10/tlog --to data/exp10/packed/tlog
 
 CODE is the `code` folder published with quran-asr-small (MIT, Abdou): its model, features,
 text and augmentation are used as they are, so what is trained here loads and exports like
@@ -21,6 +24,8 @@ What is different from the original training:
     held back until the next breath no longer counts.
   - In the silence between breaths, and before and after the recitation, a letter costs:
     the model is asked for nothing there but blanks and word separators.
+  - Some clips are heard in a real room: the sound is passed through a measured response
+    of one (`--rooms`), where the original training had only a made-up decaying tail.
 """
 
 import argparse
@@ -44,6 +49,7 @@ REACH_S = 1.0  # the most of a neighbouring word a clip takes in
 REST_S = 0.5  # a silence this long between two words parts two breaths; a doubled stop can close for 0.45 s
 SLACK_S = 0.1  # a breath's letters may be marked this long after its sound stops, or before it starts
 LEAD_S = 0.6  # the most silence left before or after a clip cut in a pause
+SHORTEST_S = 0.2  # a clip shorter than this is drawn again
 BREATHS = 0.35  # share of clips that start and stop at a rest, as most of what the engine scores does
 
 # The original training's degradations (its config/base.yaml), without the tempo extremes.
@@ -52,6 +58,7 @@ AUGMENT = SimpleNamespace(
     noise_prob=0.5, noise_snr_db=(5, 35), gain_db=(-12, 6),
 )  # fmt: skip
 SPEC = SimpleNamespace(freq_masks=2, freq_mask_max=24, time_masks=8, time_mask_max=40, time_mask_ratio=0.05)
+ROOM_PROB = 0.3  # share of clips heard in a measured room, when there are rooms; they get no made-up echo as well
 SPEEDS, SPEED_PROB = (0.9, 1.0, 1.1), 0.6
 TEMPO_PROB, TEMPO = 0.3, (0.8, 1.6)
 
@@ -103,7 +110,7 @@ def cut(words: list, total_s: float, rng: np.random.Generator, longest: float):
             keep_off = 0.0 if edge else 0.15  # clear of the neighbouring word
             return float(rng.uniform(0, max(min(gap - keep_off, LEAD_S), 0.0)))
         # No rest here: into the neighbouring word, across whatever short gap there is.
-        return float(rng.uniform(0, min(gap + ends[neighbour] - starts[neighbour], REACH_S)))
+        return float(rng.uniform(0, max(min(gap + ends[neighbour] - starts[neighbour], REACH_S), 0.0)))
 
     a = starts[i] - beyond(rest_before[i], before[i], i == 0, i - 1)
     b = ends[j] + beyond(rest_after[j], after[j], j == n - 1, min(j + 1, n - 1))
@@ -124,20 +131,37 @@ def cut(words: list, total_s: float, rng: np.random.Generator, longest: float):
 class Batches(torch.utils.data.Dataset):
     """Item `step` is a whole batch, made from the step's own random numbers."""
 
-    def __init__(self, code: str, folder: Path, passages: list, steps: int, batch_seconds: float, seed: int, augment: bool):
-        self.code, self.folder, self.passages, self.steps = code, folder, passages, steps
-        self.batch_seconds, self.seed, self.augment = batch_seconds, seed, augment
-        weights = np.array([p["seconds"] for p in passages])
+    def __init__(self, code: str, passages: list, steps: int, batch_seconds: float, seed: int, augment: bool, rooms: str | None):
+        self.code, self.passages, self.steps = code, passages, steps
+        self.batch_seconds, self.seed, self.augment, self.rooms = batch_seconds, seed, augment, rooms
+        weights = np.array([p["weight"] for p in passages])
         self.weights = weights / weights.sum()
-        self.waves: dict[int, np.ndarray] = {}
+        self.room_sound: np.ndarray | None = None
+        self.packed: dict[str, np.ndarray] = {}
 
     def __len__(self) -> int:
         return self.steps
 
     def wave(self, p: dict) -> np.ndarray:
-        if p["index"] not in self.waves:
-            self.waves[p["index"]] = np.load(self.folder / f"{p['index']:05d}.npy", mmap_mode="r")
-        return self.waves[p["index"]]
+        if "at" in p:  # a folder made by `pack`: all its sound in one file
+            if p["waves"] not in self.packed:
+                self.packed[p["waves"]] = np.memmap(p["waves"], dtype=np.int16, mode="r")
+            return self.packed[p["waves"]][p["at"] : p["at"] + p["samples"]]
+        # Opened each time: kept open, tens of thousands of clips are more files than a process may hold.
+        return np.load(Path(p["waves"]) / f"{p['index']:05d}.npy", mmap_mode="r")
+
+    def in_a_room(self, wave: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        """The clip as heard in one of the measured rooms, no louder and no later than it was."""
+        from scipy import signal  # the published code needs it too
+
+        if self.room_sound is None:
+            held = np.load(self.rooms)
+            self.room_sound, self.room_edges = held["sound"], held["edges"]
+            # A room is drawn by how long it rings: small rooms the made-up echo covers, large halls it does not.
+            self.room_odds = held["rings"] / held["rings"].sum()
+        k = int(rng.choice(len(self.room_odds), p=self.room_odds))
+        response = self.room_sound[self.room_edges[k] : self.room_edges[k + 1]]
+        return signal.oaconvolve(wave, response)[: len(wave)].astype(np.float32)
 
     def __getitem__(self, step: int):
         v, rng = vendor(self.code), np.random.default_rng((self.seed, step))  # each worker loads the code itself
@@ -145,18 +169,23 @@ class Batches(torch.utils.data.Dataset):
         speed = float(rng.choice(SPEEDS)) if self.augment and rng.random() < SPEED_PROB else 1.0
         tempo = float(np.exp(rng.uniform(*np.log(TEMPO)))) if self.augment and rng.random() < TEMPO_PROB else 1.0
         feats, segments, quiets, texts = [], [], [], []
-        for _ in range(max(1, int(self.batch_seconds / longest))):
+        while len(feats) < max(1, int(self.batch_seconds / longest)):
             p = self.passages[int(rng.choice(len(self.passages), p=self.weights))]
             a, b, breaths, quiet, ragged = cut(p["words"], p["seconds"], rng, min(longest, p["seconds"]))
             wave = self.wave(p)[int(a * RATE) : int(b * RATE)].astype(np.float32) / 32767
             given = wave.shape[0]
+            if given < SHORTEST_S * RATE:  # a word the timing gave no length to, alone in its clip
+                continue
             if self.augment:
                 if speed != 1.0:
                     import soxr
 
                     wave = soxr.resample(wave, RATE, RATE / speed, quality="HQ").astype(np.float32)
                 wave = v.audio.time_stretch(wave, tempo)
-                wave = v.audio.augment(wave, AUGMENT, rng)
+                if self.rooms and rng.random() < ROOM_PROB:
+                    wave = v.audio.augment(self.in_a_room(wave, rng), SimpleNamespace(**{**vars(AUGMENT), "reverb_prob": 0.0}), rng)
+                else:
+                    wave = v.audio.augment(wave, AUGMENT, rng)
             scale = wave.shape[0] / max(given, 1) / FRAME_S  # seconds of the passage to frames of the clip
             f = v.features.fbank(torch.from_numpy(np.ascontiguousarray(wave)))
             if self.augment:
@@ -305,12 +334,23 @@ def validate(model, v, loader, device) -> dict:
 def train(args) -> None:
     v = vendor(args.code)
     device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
-    data, out = Path(args.data), Path(args.out)
+    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    passages = json.loads((data / "passages.json").read_text(encoding="utf-8"))
-    held = [p for k, p in enumerate(passages) if k % 25 == 0]
-    used = [p for k, p in enumerate(passages) if k % 25 != 0]
-    print(f"{device}; {len(used)} passages to learn from ({sum(p['seconds'] for p in used) / 3600:.1f} h), {len(held)} held back")
+    mix = args.mix or [None] * len(args.data)
+    assert len(mix) == len(args.data), "--mix needs one share for each --data folder"
+    used, held = [], {}
+    for folder, share in zip(map(Path, args.data), mix):
+        passages = json.loads((folder / "passages.json").read_text(encoding="utf-8"))
+        mine = [p for k, p in enumerate(passages) if k % 25 != 0]
+        seconds = sum(p["seconds"] for p in mine)
+        for p in passages:
+            # A folder is drawn from by its share of the sound, and within it a passage by its length.
+            p["waves"] = str(folder / ("waves.bin" if "at" in p else "waves"))
+            p["weight"] = p["seconds"] * (1.0 if share is None else share / seconds)
+        used += mine
+        held[folder.name] = [p for k, p in enumerate(passages) if k % 25 == 0]
+        print(f"{folder}: {len(mine)} passages to learn from ({seconds / 3600:.1f} h), {len(held[folder.name])} held back")
+    print(device, flush=True)
 
     resume = out / "last.pt"
     checkpoint = torch.load(resume if resume.exists() else args.init, map_location="cpu", weights_only=True)
@@ -328,20 +368,21 @@ def train(args) -> None:
         return 0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * (step - args.warmup) / max(args.steps - args.warmup, 1)))
 
     def loader(passages, steps, augment, seed, offset=0):
-        made = Batches(args.code, data / "waves", passages, steps, args.batch_seconds, seed, augment)
+        made = Batches(args.code, passages, steps, args.batch_seconds, seed, augment, args.rooms)
         return torch.utils.data.DataLoader(
             torch.utils.data.Subset(made, range(offset, steps)), batch_size=None, num_workers=args.workers,
             persistent_workers=False, prefetch_factor=4 if args.workers else None,
         )  # fmt: skip
 
-    checks = loader(held, args.valid_batches, False, 7)
+    checks = {name: loader(passages, args.valid_batches, False, 7) for name, passages in held.items()}
 
     def report(step: int) -> None:
-        seen = validate(model, v, checks, device)
+        for name, check in checks.items():
+            seen = validate(model, v, check, device)
+            print(f"step {step:5d}  held back, {name}: " + "  ".join(f"{k} {x:.4f}" for k, x in seen.items()), flush=True)
+            with (out / "log.jsonl").open("a") as f:
+                f.write(json.dumps({"step": step, "data": name, **seen}) + "\n")
         learn(model, v)
-        print(f"step {step:5d}  held back: " + "  ".join(f"{k} {x:.4f}" for k, x in seen.items()), flush=True)
-        with (out / "log.jsonl").open("a") as f:
-            f.write(json.dumps({"step": step, **seen}) + "\n")
 
     def save(step: int) -> None:
         state = {"model": model.state_dict(), "model_config": checkpoint["model_config"], "step": step, "optimizer": opt.state_dict()}
@@ -368,7 +409,7 @@ def train(args) -> None:
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
         if torch.isfinite(norm):
             opt.step()
-        running.append((float(ctc), float(quiet), short, float(lens.sum()) / 100))
+        running.append((float(ctc.detach()), float(quiet.detach()), short, float(lens.sum()) / 100))
         done = step + 1
         if done % args.log_every == 0:
             c, q, s, seconds = (sum(r[k] for r in running) for k in range(4))
@@ -460,13 +501,80 @@ def export(args) -> None:
     print(f"exported to {to} (step {checkpoint.get('step')})")
 
 
+# ---------------------------------------------------------------- pack
+
+
+def pack(args) -> None:
+    """A folder of passages with all its sound in one file, to carry to another machine."""
+    data, to = Path(args.data), Path(args.to)
+    to.mkdir(parents=True, exist_ok=True)
+    passages = json.loads((data / "passages.json").read_text(encoding="utf-8"))
+    at = 0
+    with (to / "waves.bin").open("wb") as out:
+        for p in passages:
+            wave = np.load(data / "waves" / f"{p['index']:05d}.npy")
+            assert wave.dtype == np.int16
+            out.write(wave.tobytes())
+            p["at"], p["samples"] = at, int(wave.shape[0])
+            at += wave.shape[0]
+    (to / "passages.json").write_text(json.dumps(passages, ensure_ascii=False), encoding="utf-8")
+    print(f"{len(passages)} passages, {at / RATE / 3600:.1f} hours: {to}")
+
+
+# ---------------------------------------------------------------- rooms
+
+ROOM_S = 3.0  # as much of a room's response as is kept
+
+
+def rooms(args) -> None:
+    """The measured room responses of OpenSLR 28 (rirs_noises.zip, Apache-2.0), ready to use.
+
+    Each is brought to 16 kHz, begun a millisecond before its loudest point, so that sound
+    passed through it is not made later, and scaled to leave the sound as loud as it was.
+    """
+    import io
+    import zipfile
+
+    import soundfile as sf
+    import soxr
+
+    sounds, families, all_rings = [], {}, []
+    with zipfile.ZipFile(args.zip) as archive:
+        for name in sorted(archive.namelist()):
+            file = name.rsplit("/", 1)[-1]
+            # The folder holds room noise as well; a response is named `_rir_`, or is one of the Aachen set.
+            if "/real_rirs_isotropic_noises/" not in name or not file.endswith(".wav") or "noise" in file:
+                continue
+            wave, rate = sf.read(io.BytesIO(archive.read(name)), dtype="float32", always_2d=True)
+            wave = wave[:, 0]
+            if rate != RATE:
+                wave = soxr.resample(wave, rate, RATE, quality="HQ").astype(np.float32)
+            peak = int(np.abs(wave).argmax())
+            wave = wave[max(peak - RATE // 1000, 0) : peak + int(ROOM_S * RATE)]
+            energy = float(np.sqrt(np.sum(wave**2)))
+            if wave.shape[0] < RATE // 100 or energy <= 0:
+                continue
+            sounds.append(wave / energy)
+            # How long the room rings: the time by which all but a thousandth of the energy has arrived.
+            rings = float(np.searchsorted(np.cumsum(sounds[-1] ** 2), 0.999)) / RATE
+            families.setdefault(file.split("_")[0], []).append(rings)
+            all_rings.append(rings)
+    edges = np.concatenate([[0], np.cumsum([w.shape[0] for w in sounds])]).astype(np.int64)
+    np.savez(args.out, sound=np.concatenate(sounds).astype(np.float32), edges=edges, rings=np.array(all_rings))
+    print(f"{len(sounds)} rooms: {args.out}")
+    for family, rings in sorted(families.items()):
+        print(f"  {family:10} {len(rings):4}  rings for {np.median(rings):.2f} s at the median, {max(rings):.2f} s at most")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     t = sub.add_parser("train")
     t.add_argument("--code", required=True)
     t.add_argument("--init", required=True, help="the published model.pt to start from")
-    t.add_argument("--data", required=True, help="folder with passages.json and waves/ (exp10.py prepare)")
+    t.add_argument("--data", required=True, nargs="+", help="folders with passages.json and waves/ (exp10.py prepare)")
+    t.add_argument("--mix", type=float, nargs="*", help="share of the sound drawn from each folder; by its hours if not given")
+    t.add_argument("--rooms", help="measured room responses (the `rooms` command), for some clips to be heard in")
     t.add_argument("--out", required=True)
     t.add_argument("--steps", type=int, default=2000)
     t.add_argument("--batch-seconds", type=float, default=160.0, help="audio per batch; 400 suits a 16 GB card")
@@ -492,6 +600,14 @@ def main() -> None:
     e.add_argument("--checkpoint", required=True)
     e.add_argument("--to", required=True)
     e.set_defaults(run=export)
+    k = sub.add_parser("pack")
+    k.set_defaults(run=pack)
+    k.add_argument("--data", required=True)
+    k.add_argument("--to", required=True)
+    r = sub.add_parser("rooms")
+    r.set_defaults(run=rooms)
+    r.add_argument("--zip", required=True)
+    r.add_argument("--out", required=True)
     args = parser.parse_args()
     args.run(args)
 

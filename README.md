@@ -232,34 +232,58 @@ Each number comes from a script under `experiments/`.
 - **Whether to train the acoustic model further.** Both faults that step 1 and step 4 work
   around come from the models having been trained on single ayahs. `experiments/exp10_finetune`
   trains quran-asr-small on from its published checkpoint (its author publishes the
-  training code too), on 16 hours of passages by 16 of its own training reciters, cut
-  anywhere and timed word by word by the engine itself; none of the eight test reciters is
-  among them. A trial of 2,500 steps, 25 minutes on a laptop, against the published model:
-  - On clips cut through speech (of passages held back from training) the published model
-    gets about one letter in ten wrong, and
-    it marks an ayah's last letter after the sound has stopped in 72% of ayahs, typically
-    0.4 s late. After training, 2%.
-  - The 238 studio passages: 10,954 words found against 10,937, and unsure of 0.24% of the
-    right words against 2.19%. With background noise 0.38% against 2.26%, and ayah ends
-    within 20 ms for 81% against 76%. With added echo 10,955 words against 10,903. Word and
-    ayah edges on clean audio are the same: the engine was already working around the late
-    letters.
-  - 37 other recordings: unsure of 1% of words against 4%. One phone clip of taraweeh in
-    heavy echo goes from 74 words, two in five of them doubtful, to none: nobody has
-    checked which is nearer the truth.
-  - Learners lose: the prompted words are reported for 57.2% of clips with no hint against
-    60.0%, and 83.7% told the surah against 84.9%. Only studio reciters were trained on. A
-    model half-way between the published weights and the trained ones gets 59.4% and 85.0%
-    and keeps most of the rest (unsure of 0.46% of right studio words, 10,954 found), but
-    not the cure for late letters.
-  - Words read on with no pause are marked 42 ms after their sound begins, against 36 ms:
-    see `losses` in `train.py` for what may cause it. A delay table has not been measured
-    for a trained model.
+  training code too), on recitation cut anywhere and timed word by word by the engine
+  itself:
+  - 16.8 hours of passages by 16 of the model's own training reciters; none of the eight
+    test reciters is among them.
+  - 24 hours of single ayahs read into phones by ordinary people, from Tarteel's TLOG:
+    11,043 of 35,290 clips. A clip's name is all that says which ayah it holds, and the
+    names are unchecked, so a clip is kept only where the engine, given no hint, finds that
+    ayah, read straight through. In a sample of 120 clips, 28% held some other ayah.
+  - Three clips in ten are heard through one of 325 measured room responses (OpenSLR 28),
+    drawn by how long the room rings.
 
-  Nothing trained is used by the engine yet. What a longer run needs is ordinary people's
-  recordings in the mix, real room echo, and a check that the lateness does not grow. The
-  learners' figures here were run on x86 machines and differ by a few tenths of a point
-  from those above.
+  10,000 steps, 25 minutes on a rented graphics card (`train_modal.py`). Against the
+  published model, both measured on the same x86 machines:
+  - On clips cut through speech, of passages held back from training, the published model
+    gets 7.7% of letters wrong and the trained one 0.5%; on phone clips held back, 9.6% and
+    2.1%. The published model marks an ayah's last letter after the sound has stopped in
+    72% of ayahs, typically 0.4 s late; the trained one in 1%.
+  - The 238 studio passages: 10,955 words found against 10,936, and unsure of 0.19% of the
+    right words against 2.21%. With background noise 0.33% against 2.32%, and ayah ends
+    within 20 ms for 81% against 76%. With added echo 10,955 words against 10,904, and
+    unsure of 1.22% against 4.21%. Edges at pauses and at the ends of ayahs on clean audio
+    are the same: the engine was already working around the late letters.
+  - Words read on with no pause: the trained model's own mark is 49 ms after the sound
+    begins, against 35 ms, and it moves later the longer the training runs (see `losses`
+    in `train.py` for the likely cause). But it is later by much the same amount each time.
+    With a table of delays measured for it as the published models' tables were
+    (`exp03.py compare` writes one beside the model, where the engine looks for it), such
+    a start is within 20 ms of the truth for 64% of words against 49%, nine in ten within
+    41 ms against 57 ms, on the four reciters the table was not made from. (As above, only
+    words that begin with a hiss can be checked this way.)
+  - 37 other recordings: 10,306 words against 10,239, unsure of 1% against 4%. One phone
+    clip of taraweeh in heavy echo: 75 words, half of them doubtful, against 74, two in
+    five doubtful. Nobody has checked either by ear.
+  - Learners: the prompted words are reported for 58.4% of clips with no hint against
+    60.0% (13 clips of 808), and 84.8% told the surah against 84.9%. Of 1,640 clips that
+    are not Quran, 96 are given words by both.
+
+  What each part of the training did, from runs without it:
+  - Studio passages alone (2,500 steps): the same cure for the studio faults, but learners
+    at 57.2% and 83.7%, and the taraweeh clip lost altogether.
+  - Without the rooms: the same on studio audio, 1.37% unsure with added echo, and learners
+    at 58.0% and 84.0%.
+  - A model half-way between the published weights and the trained ones: learners at 59.8%
+    and 85.8%, but the late last letters come back (60% of ayahs) and 107 clips that are
+    not Quran are given words.
+  - Seven parts in ten of the sound drawn from the phone clips, not half: no different
+    (learners at 58.7% and 84.8%; 100 clips that are not Quran given words).
+
+  Nothing trained is the engine's default: which model that should be is not decided, and
+  the trained one's audio includes EveryAyah recitations, which that site offers for
+  personal use. Still open: the 13 learners' clips, and whether the lateness of the model's
+  own marks can be trained out and not only measured.
 - **Another aligner: Cohere Transcribe 2.** A general speech recogniser (2 billion
   parameters, and 450 million; Apache 2.0; December 2026) that also times the words of a
   text it is given, in 10 ms steps. `experiments/exp11_cohere` gives it the 55 quiet
@@ -290,8 +314,8 @@ plays that. Anyone using the timings with the original files needs to check this
 
 - `src/tawqit/` — the engine: `acoustic`, `locate`, `align`, `timing`, `track`, `letters`, `joins`, `reading`, `cli`.
 - `experiments/` — one folder per experiment, each a script that reproduces its numbers.
-  `exp10_finetune/train.py` needs torch and runs apart from the engine; `exp11_cohere` needs
-  transformers.
+  `exp10_finetune/train.py` needs torch and runs apart from the engine, and
+  `train_modal.py` runs it on a rented graphics card; `exp11_cohere` needs transformers.
 - `demo/` — the page (Vite, Solid 2).
 - `tools/fetch_data.py` — downloads what `data/` needs.
 - `tools/refine.py`, `tools/mfa_modal.py`, `tools/mfa_local.py` — the optional finer timing.
@@ -307,6 +331,8 @@ plays that. Anyone using the timings with the original files needs to check this
 | Text the tajweed rules index | [Tanzil](https://tanzil.net) Uthmani text | CC BY 3.0, no changes allowed |
 | Mushaf typeface in the demo | KFGQPC HAFS Uthmanic Script 2.2, King Fahd Glorious Quran Printing Complex | free to use and copy unmodified, not for sale; see `demo/public/fonts/` |
 | Training code and checkpoint in experiment 10 | [Abdou/quran-asr-small](https://huggingface.co/Abdou/quran-asr-small), `code/` and `model.pt` | MIT |
+| Phone recitations trained on in experiment 10 | [tarteel-ai/tlog](https://huggingface.co/datasets/tarteel-ai/tlog); its terms must be accepted there | CC BY 4.0; not redistributed here |
+| Room responses in experiment 10 | [OpenSLR 28](https://www.openslr.org/28/), Room Impulse Response and Noise Database (Ko et al., 2017) | Apache-2.0 |
 | Aligner compared in experiment 11 | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and `-nano` | Apache-2.0 |
 | Reference aligner in experiment 3 | [Quran-Lab/mfa-quran-hafs](https://huggingface.co/Quran-Lab/mfa-quran-hafs) with the Montreal Forced Aligner | Apache-2.0 |
 | Test audio | [EveryAyah](https://everyayah.com), [QuranicAudio](https://quranicaudio.com) | not redistributed here |

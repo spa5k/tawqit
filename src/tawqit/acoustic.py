@@ -1,5 +1,6 @@
 """The acoustic pass: audio to per-frame letter log-probabilities."""
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,8 +49,14 @@ class Greedy:
 
 class Acoustic:
     def __init__(self, model_path: str | Path, tokens_path: str | Path, *, threads: int = 1):
-        self.name = Path(model_path).resolve().parent.name  # a model is known by its folder
-        self.lead_s: dict[str, float] = LEAD_S.get(self.name, {})  # no delays are known for any other
+        folder = Path(model_path).resolve().parent
+        self.name = folder.name  # a model is known by its folder
+        # Its delays are those measured for it and kept beside it (experiment 3 writes them), or
+        # those above. None are known for any other model.
+        beside = folder / "delays.json"
+        self.lead_s: dict[str, float] = (
+            json.loads(beside.read_text(encoding="utf-8")) if beside.exists() else LEAD_S.get(self.name, {})
+        )
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = 1

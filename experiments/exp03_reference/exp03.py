@@ -3,6 +3,10 @@
     uv run python -I experiments/exp03_reference/exp03.py labs      # texts for the reference run
     modal run experiments/exp03_reference/mfa_modal.py              # the reference run itself
     uv run python -I experiments/exp03_reference/exp03.py compare
+    TAWQIT_MODEL=FOLDER uv run python -I experiments/exp03_reference/exp03.py compare FOLDER/delays.json
+
+The second form is for an acoustic model that has no table of delays yet: it writes the
+table beside the model, where the engine looks for it.
 """
 
 import json
@@ -26,6 +30,8 @@ OUT = DATA / "exp03"
 # The reference model's dictionary is keyed on this edition of the text (Tanzil Uthmani 1.1,
 # CC BY 3.0, as shipped by quran-transcript).
 REFERENCE_TEXT = DATA / "text" / "quran-transcript" / "uthmani.xml"
+REFERENCE_EARLY_S = 0.030  # the reference aligner puts a word's start this long before its sound
+FEW = 40  # a sound with fewer words than this among the reciters learned from is taken over all of them
 
 
 def reference_words() -> dict[tuple[int, int], list[str]]:
@@ -120,7 +126,7 @@ def compare() -> None:
     audit = json.loads((DATA / "exp01" / "audit.json").read_text())
     bad = {(a["reciter"], a["surah"]) for a in audit if a["error"] > 0.5}
     jobs = [(i, p) for i, p in enumerate(passages) if (p["reciter"], p["surah"]) not in bad]
-    with Pool(14, initializer=_init, initargs=(result["files"],)) as pool:
+    with Pool(exp02.PROCS, initializer=_init, initargs=(result["files"],)) as pool:
         done = [r for r in pool.map(_passage, jobs) if r is not None]
     print(f"reference aligner {result['version']}: {len(result['files'])} ayah files aligned; {len(done)} passages compared")
     header = f"{'':<34} {'n':>5} {'bias':>7} {'median':>7} {'p90':>7} {'<=20ms':>7} {'<=50ms':>7} {'<=100ms':>7} {'>300ms':>7}"
@@ -155,7 +161,19 @@ def compare() -> None:
     print(exp02._row("minus a shift per first sound", test))
     print(exp02._row("as the engine now reports it", np.array([p[2] for d in done if d["reciter"] in held for p in d["pairs"]])))
     print("\nshift per first sound learned on the other reciters, in ms:")
-    print("  " + ", ".join(f'"{c}": {shift[c] * 1000:.0f}' for c in classes if sum(first_sound(p[0]) == c for p in learn) >= 40))
+    print("  " + ", ".join(f'"{c}": {shift[c] * 1000:.0f}' for c in classes if sum(first_sound(p[0]) == c for p in learn) >= FEW))
+
+    # The table as the engine holds it (acoustic.LEAD_S): the delay after the sound itself begins.
+    table = {}
+    for c in classes:
+        learned = sum(first_sound(p[0]) == c for p in learn) >= FEW
+        everywhere = float(np.median([p[1] for p in pairs if first_sound(p[0]) == c]))
+        table[c] = round((shift[c] if learned else everywhere) - REFERENCE_EARLY_S, 3)
+    # As in the tables there: on its 28 words the reference puts this sound after the mark, as it does no other.
+    table["ض"] = 0.0
+    print("\nthe table for the engine, in s:\n  " + json.dumps(table, ensure_ascii=False))
+    if len(sys.argv) > 2:
+        Path(sys.argv[2]).write_text(json.dumps(table, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":
