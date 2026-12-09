@@ -5,9 +5,10 @@
 Prints, surah by surah, what was found against what the surah holds, and writes
 `timings.json` beside the results: for each surah its ayahs in order, each with when it
 starts and ends and its words as [word, start, end], in milliseconds of that surah's
-recording. Where a reciter read an ayah or a word more than once, the last reading is
-the one given, and `repeats` counts the others. `unsure` lists the words the acoustic
-model gave less than an even chance.
+recording. Where a reciter read an ayah or a word more than once, `ayahs` gives the last
+reading and `repeats` counts the others; `heard` gives every reading, in the order heard,
+as [ayah, word, start, end, confidence], for following the recording as it plays. `unsure`
+lists the words the acoustic model gave less than an even chance.
 """
 
 import json
@@ -59,6 +60,7 @@ def main(folder: Path) -> None:
         out[surah] = {
             "audio": record["audio"], "model": record.get("model"), "seconds": record["seconds"], "ayahs": verses,
             "missing": [list(key) for key in missing], "unsure": [list(key) for key in sorted(unsure)], "repeats": row["again"],
+            "heard": [[w["ayah"], w["word"], round(w["start"] * 1000), round(w["end"] * 1000), round(w["confidence"], 2)] for w in here],
         }  # fmt: skip
     n = len(out)
     print(f"\n{n} surahs, {total['minutes'] / 60:.1f} hours of audio, timed {total['minutes'] * 60 / max(total['took'], 1e-9):.0f} times faster than real time")

@@ -3,6 +3,7 @@ name = "tawqit"
 version = "0.0.1"
 description = "Open-set Quran recitation locating and word alignment (research)"
 requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
 dependencies = [
   "numpy>=2.1",
   "onnxruntime>=1.20",

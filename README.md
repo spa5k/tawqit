@@ -424,4 +424,10 @@ plays that. Anyone using the timings with the original files needs to check this
 | Timings compared against | [quran.com](https://quran.com)'s API, `chapter_recitations` with segments | not redistributed here |
 | Learner clips in experiment 7 | [RetaSy/quranic_audio_dataset](https://huggingface.co/datasets/RetaSy/quranic_audio_dataset) (Salameh et al., [arXiv 2405.02675](https://arxiv.org/abs/2405.02675)) | none stated; not redistributed here |
 
-This repository has no licence of its own yet.
+## Licence
+
+The code here is under the Apache License 2.0 ([LICENSE](LICENSE)). The timings this project
+makes and publishes are given to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): use them for anything, with
+no need to ask or to credit. What the project builds on keeps its own terms, as in the
+table above; none of that audio, text or model data is in this repository.
