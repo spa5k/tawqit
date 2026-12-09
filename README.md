@@ -396,7 +396,8 @@ plays that. Anyone using the timings with the original files needs to check this
 - `src/tawqit/` — the engine: `acoustic`, `locate`, `align`, `timing`, `track`, `letters`, `joins`, `reading`, `cli`.
 - `experiments/` — one folder per experiment, each a script that reproduces its numbers.
   `exp10_finetune/train.py` needs torch and runs apart from the engine, and
-  `train_modal.py` runs it on a rented graphics card; `exp11_cohere` needs transformers.
+  `train_modal.py` runs it on a rented graphics card and `train_pc.sh` on a Linux machine
+  with a card of its own; `exp11_cohere` needs transformers.
 - `demo/` — the page (Vite, Solid 2).
 - `tools/fetch_data.py` — downloads what `data/` needs.
 - `tools/refine.py`, `tools/mfa_modal.py`, `tools/mfa_local.py` — the optional finer timing.
