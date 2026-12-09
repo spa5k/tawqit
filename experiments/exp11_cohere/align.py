@@ -30,7 +30,7 @@ def written(word: str) -> str:
     return MARKS.sub("", word)
 
 
-device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 processor = AutoProcessor.from_pretrained(model_dir)
 model = AutoModelForSpeechSeq2Seq.from_pretrained(model_dir, dtype=torch.float32).to(device).eval()
 passages = json.loads(Path(passages_path).read_text())[:limit]
