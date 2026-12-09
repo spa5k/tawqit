@@ -360,9 +360,9 @@ Each number comes from a script under `experiments/`.
 
   This model, with its table, is tawqit-small. To make it: `exp10.py` for the data,
   `train_modal.py` to train and to write `models/full-10000`, `exp03.py compare` for the
-  table, and the three files into `data/vendor/tawqit-small`. It is not published: its
-  audio includes EveryAyah recitations, which that site offers for personal use, and
-  whether a model trained on them may be given out is not settled. Still open: the 13
+  table, and the three files into `data/vendor/tawqit-small`. It is not published yet. Its
+  audio includes EveryAyah recitations, as the published model's does; that site states
+  no licence for its recordings. Still open: the 13
   learners' clips, and whether the lateness of the model's own marks can be trained out
   and not only measured.
 - **Another aligner: Cohere Transcribe 2.** A general speech recogniser (2 billion
