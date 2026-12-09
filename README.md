@@ -379,6 +379,43 @@ Each number comes from a script under `experiments/`.
     right, in which the engine finds nothing, though it wrote two rare words as common
     ones. So it may serve to find the place where the engine's own model hears nothing;
     that has not been built.
+- **That model, trained on recitation.** `experiments/exp12_transcribe` trains Cohere
+  Transcribe 2 nano further: its reading, the output that places each word roughly (80 ms
+  steps) and the output that marks word starts and ends (10 ms steps), all three together.
+  The library trains only the reading, so the cost for the other two is ours. The labels
+  are experiment 10's 39 hours of passages, timed again by the engine with tawqit-small;
+  an edge the signal itself gives (at a pause, or where a word begins with a hiss after a
+  voiced sound) counts in full, any other for a quarter. 4,000 steps take 35 to 55 minutes
+  on one RTX 5070 Ti. On experiment 11's 55 passages, by reciters it was not trained on,
+  edges within 20 ms of the truth:
+
+  | | as published | trained | the engine |
+  |---|---|---|---|
+  | ayah start (236) | 16% | 85% | 87% |
+  | ayah end (236) | 56% | 94% | 94% |
+  | word start after a pause (119) | 21% | 91% | 92% |
+  | word end before a pause (119) | 69% | 93% | 96% |
+  | word start with no pause (88) | 6% | 86% | 60% |
+
+  The last row is the reason to do this, and it needs care in reading: the only truth
+  inside running speech is for words that begin with a hiss, and such starts were among
+  the exact labels in training (on other reciters). So it shows the model learned those
+  starts; how it does on words beginning with other sounds is not measured, by this or by
+  anything else here. Three things found on the way:
+  - Trained on the passages as experiment 10 first timed them, with the published letter
+    model, it reached 44% on that last row, below the engine: it learns its labels, errors
+    and all.
+  - Trained only on the edges the signal gives, it stops marking the others, and loses at
+    pauses too.
+  - The library lets an edge move at most 0.48 s from where the rough output put the word.
+    A word whose last sound is held for two seconds before a pause was ended early (8% of
+    word ends before a pause were over 0.3 s out). `exp12.py measure` places edges its own
+    way, an end being free anywhere in the gap up to the next word; none is then over
+    0.3 s out. The table uses it.
+
+  It is not in the engine yet: finding the place, following repeats and leaving out what
+  is not Quran are still the letter model's work, and this model has only been given
+  passages with their words.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
 
@@ -397,7 +434,7 @@ plays that. Anyone using the timings with the original files needs to check this
 - `experiments/` — one folder per experiment, each a script that reproduces its numbers.
   `exp10_finetune/train.py` needs torch and runs apart from the engine, and
   `train_modal.py` runs it on a rented graphics card and `train_pc.sh` on a Linux machine
-  with a card of its own; `exp11_cohere` needs transformers.
+  with a card of its own; `exp11_cohere` and `exp12_transcribe` need torch and transformers.
 - `demo/` — the page (Vite, Solid 2).
 - `tools/fetch_data.py` — downloads what `data/` needs.
 - `tools/refine.py`, `tools/mfa_modal.py`, `tools/mfa_local.py` — the optional finer timing.
