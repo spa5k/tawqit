@@ -7,19 +7,29 @@ the engine on recitation (experiment 11). The library trains only the reading; h
 are trained together, on experiment 10's passages, whose words the engine has timed.
 
 Where a reciter pauses the engine's times are exact to about 20 ms, read off the silence;
-inside running speech they are rougher. So a start or end at a pause counts in full, one inside
-running speech counts for a quarter, and the frames just beside one inside running speech are
-not held against the model at all.
+inside running speech they are rougher, but for a word that begins with a hiss straight after a
+voiced sound, where the signal shows the moment (experiment 2). So a start or end the signal
+gives counts in full, any other counts for a quarter, and the frames just beside such another
+are not held against the model at all.
 
-    # the words of each passage as the model is to read them (run with the project's own python)
-    uv run python -I experiments/exp12_transcribe/exp12.py texts DATA_FOLDER [DATA_FOLDER ...]
+    # each passage's words as the model is to read them, with their times (the project's own python);
+    # with --engine the engine times them again with that model, and marks the starts a hiss gives
+    uv run python -I experiments/exp12_transcribe/exp12.py label DATA_FOLDER [DATA_FOLDER ...] [--engine MODEL_DIR] [--to NAME]
     # what the published model's outputs do on held-back passages, before any training
     python experiments/exp12_transcribe/exp12.py probe --model MODEL_DIR --data DATA_FOLDER ...
     python experiments/exp12_transcribe/exp12.py train --model MODEL_DIR --data DATA_FOLDER ... --out RUN_DIR
 
-`probe` and `train` need torch, torchaudio and transformers from its main branch, not the
-project's environment. DATA_FOLDER is one made by experiment 10's `train.py pack`. The result,
-RUN_DIR/model, is measured with experiment 11's align.py.
+    # a trained model's word edges on experiment 11's passages, against the signal and beside the engine's
+    python experiments/exp12_transcribe/exp12.py measure RUN_DIR/model data/exp11/passages.json data/exp02/cache
+
+`probe`, `train` and `measure` need torch, torchaudio and transformers from its main branch, not
+the project's environment. DATA_FOLDER is one made by experiment 10's `train.py pack`.
+
+`measure` times the words two ways. The library's way lets each start and end move at most
+0.48 s from where the rough output put the word. A reciter who holds a word's last sound for
+two seconds before a pause is beyond that: the rough output's last letter comes early, and the
+word is ended there. Our way leaves an end, and the next word's start, free anywhere in the gap
+the rough output leaves between the two words.
 """
 
 import argparse
@@ -38,8 +48,8 @@ REST_S = 0.15  # a gap this long between two words is a pause
 LONGEST_S, SHORTEST_S = 28.0, 2.0  # the model takes 30 s at most in training
 BASMALA_ROW = "بسم الله الرحمن الرحيم"  # how experiment 10 writes a basmala no ayah holds
 MARKS = re.compile("[ً-ٰٟۖ-ۭـ࣓-ࣿ]")
-IN_SPEECH = 0.25  # what a start or end inside running speech counts for
-BESIDE_PAUSE, BESIDE_SPEECH = 2, 5  # frames either side of a start or end that are not counted as "no edge here"
+IN_SPEECH = 0.25  # what a start or end counts for where the signal does not give it
+BESIDE_PAUSE, BESIDE_SPEECH = 2, 5  # frames either side of an exact edge, and of another, not counted as "no edge here"
 
 
 def written(word: str) -> str:
@@ -47,61 +57,109 @@ def written(word: str) -> str:
     return MARKS.sub("", word.replace("ٱ", "ا"))
 
 
-def texts(folders: list[str]) -> None:
-    """Beside each folder's passages, the same words in the spelling the model reads."""
+_state: dict = {}
+
+
+def _kept(job: tuple[dict, str]) -> list | None:
+    """A passage's words with the times experiment 10 gave them: [text, start, end, False], text None for a basmala row."""
+    p, corpus = job[0], _state["corpus"]
+    at, last, rows = corpus.ayah_words[(p["surah"], p["ayahs"][0])][0], corpus.ayah_words[(p["surah"], p["ayahs"][-1])][1], []
+    for letters, start, end in p["words"]:
+        if letters == BASMALA_ROW:
+            rows.append([None, start, end, False])  # not a word of these ayahs: clips are cut clear of it
+        elif at <= last and corpus.words[at].letters == letters:
+            rows.append([written(corpus.words[at].text), start, end, False])
+            at += 1
+        else:
+            return None
+    return rows
+
+
+def _timed(job: tuple[dict, str]) -> list | None:
+    """A passage's words timed again by the engine, as experiment 10 does it, the last item saying whether the
+    signal itself gives the word's start: it begins with a hiss straight after a voiced sound."""
+    p, waves = job
+    corpus, acoustic, exp02 = _state["corpus"], _state["acoustic"], _state["exp02"]
+    heard = np.asarray(np.memmap(waves, dtype=np.int16, mode="r")[p["at"] : p["at"] + p["samples"]], dtype=np.float32) / 32767
+    log_probs = acoustic.log_probs_windowed(heard)
+    located = _state["locator"].locate(acoustic.greedy(log_probs).letters)
+    lo, hi = corpus.ayah_words[(p["surah"], p["ayahs"][0])][0], corpus.ayah_words[(p["surah"], p["ayahs"][-1])][1]
+    if located is None or len(located.locations) != 1:
+        return None
+    loc = located.locations[0]
+    if loc.first_word < lo - 1 or loc.last_word > hi + 1:
+        return None
+    aligned = _state["align"](log_probs, corpus, loc.letter_start, loc.letter_end)
+    if aligned is None or aligned.restart.any() or not aligned.whole.all() or (aligned.confidence < 0.5).mean() > 0.05:
+        return None
+    starts, ends = _state["snapped"](heard, aligned, corpus, lead_s=acoustic.lead_s)
+    rows = [[None if w < 0 else written(corpus.words[int(w)].text), float(a), float(b), False] for w, a, b in zip(aligned.words, starts, ends)]
+    for i, onset in exp02.find_hisses(aligned, corpus, heard):
+        if starts[i] == ends[i - 1] and abs(onset - starts[i]) <= 0.15 and rows[i - 1][1] < onset < rows[i][2]:
+            rows[i][1] = rows[i - 1][2] = float(onset)
+            rows[i][3] = True
+    return [[text, round(a, 3), round(b, 3), sure] for text, a, b, sure in rows]
+
+
+def _init(engine: str | None) -> None:
     from tawqit.text import Corpus
 
-    corpus = Corpus(Path(__file__).resolve().parents[2] / "data" / "text" / "hafs_uthmani.json")
-    for folder in map(Path, folders):
-        out, lost = [], 0
-        for p in json.loads((folder / "passages.json").read_text(encoding="utf-8")):
-            first = corpus.ayah_words[(p["surah"], p["ayahs"][0])][0]
-            last = corpus.ayah_words[(p["surah"], p["ayahs"][-1])][1]
-            at, row = first, []
-            for letters, _, _ in p["words"]:
-                if letters == BASMALA_ROW:
-                    row.append(None)  # not a word of these ayahs: clips are cut clear of it
-                elif at <= last and corpus.words[at].letters == letters:
-                    row.append(written(corpus.words[at].text))
-                    at += 1
-                else:
-                    row = None
-                    break
-            lost += row is None
-            out.append(row)
-        (folder / "texts.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-        print(f"{folder}: {len(out)} passages, {lost} whose words are not those ayahs in order and are left out")
+    root = Path(__file__).resolve().parents[2]
+    _state["corpus"] = Corpus(root / "data" / "text" / "hafs_uthmani.json")
+    if engine:
+        sys.path.insert(0, str(root / "experiments" / "exp02_align"))
+        import exp02
+        from tawqit.acoustic import Acoustic
+        from tawqit.align import align
+        from tawqit.locate import Locator
+        from tawqit.timing import snapped
+
+        _state.update(exp02=exp02, align=align, snapped=snapped, locator=Locator(_state["corpus"]),
+                      acoustic=Acoustic(Path(engine) / "model.int8.onnx", Path(engine) / "tokens.txt", threads=1))  # fmt: skip
+
+
+def label(folders: list[str], engine: str | None, to: str, procs: int) -> None:
+    """Beside each folder's passages, their words in the spelling the model reads, each with its times."""
+    from multiprocessing import Pool
+
+    with Pool(procs, initializer=_init, initargs=(engine,)) as pool:
+        for folder in map(Path, folders):
+            passages = json.loads((folder / "passages.json").read_text(encoding="utf-8"))
+            out = pool.map(_timed if engine else _kept, [(p, str(folder / "waves.bin")) for p in passages], chunksize=8)
+            (folder / to).write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+            kept = [rows for rows in out if rows]
+            print(f"{folder}: {len(kept)} of {len(out)} passages kept, {sum(len(r) for r in kept)} words, "
+                  f"{sum(row[3] for r in kept for row in r)} starts the signal gives", flush=True)  # fmt: skip
 
 
 # ---------------------------------------------------------------------------------------------- clips
 
 
-def stretches(passages: list, words: list) -> list:
+def stretches(passages: list, labels: list) -> list:
     """Each run of words a clip may be cut from: a passage, or the part of one clear of a basmala row."""
     out = []
-    for p, row in zip(passages, words):
-        if row is None:
+    for p, rows in zip(passages, labels):
+        if not rows:
             continue
         run = []
-        for k, text in enumerate([*row, None]):
-            if text is not None:
+        for k, row in enumerate([*rows, [None]]):
+            if row[0] is not None:
                 run.append(k)
             elif run:
-                out.append({"p": p, "rows": run, "text": [row[i] for i in run]})
+                mine = [rows[i] for i in run]
+                before = mine[0][1] - (rows[run[0] - 1][2] if run[0] else 0.0)  # silence, or a basmala's end, before the first word
+                after = (rows[run[-1] + 1][1] if run[-1] + 1 < len(rows) else p["seconds"]) - mine[-1][2]
+                out.append({
+                    "p": p, "text": [r[0] for r in mine], "starts": np.array([r[1] for r in mine]), "ends": np.array([r[2] for r in mine]),
+                    "sure": np.array([r[3] for r in mine], dtype=bool), "before": before, "after": after, "seconds": mine[-1][2] - mine[0][1],
+                })  # fmt: skip
                 run = []
-    for s in out:
-        times = np.array([s["p"]["words"][i][1:] for i in s["rows"]], dtype=np.float64)
-        s["starts"], s["ends"] = times[:, 0], times[:, 1]
-        k0, k1, all_rows = s["rows"][0], s["rows"][-1], s["p"]["words"]
-        s["before"] = s["starts"][0] - (all_rows[k0 - 1][2] if k0 else 0.0)  # silence, or a basmala's end, before the first word
-        s["after"] = (all_rows[k1 + 1][1] if k1 + 1 < len(all_rows) else s["p"]["seconds"]) - s["ends"][-1]
-        s["seconds"] = float(s["ends"][-1] - s["starts"][0])
-    return [s for s in out if s["seconds"] >= SHORTEST_S or len(s["rows"]) >= 2]
+    return [s for s in out if s["seconds"] >= SHORTEST_S or len(s["text"]) >= 2]
 
 
 def cut(s: dict, rng: np.random.Generator) -> dict | None:
     """A clip of at most LONGEST_S from a stretch: where it starts and ends, its words, and each word's edges."""
-    starts, ends, n = s["starts"], s["ends"], len(s["rows"])
+    starts, ends, n = s["starts"], s["ends"], len(s["text"])
     gap = np.concatenate([[s["before"]], starts[1:] - ends[:-1], [s["after"]]])  # gap[k] is before word k; gap[n] after the last
     gap = np.maximum(gap, 0.0)  # a last word's end can pass its recording's by a rounding
     rest = gap >= REST_S
@@ -123,11 +181,12 @@ def cut(s: dict, rng: np.random.Generator) -> dict | None:
     return {
         "a": float(a), "b": float(b), "text": s["text"][i : j + 1],
         "starts": starts[i : j + 1] - a, "ends": ends[i : j + 1] - a,
-        "start_at_pause": rest[i : j + 1].copy(), "end_at_pause": rest[i + 1 : j + 2].copy(),
+        # exact: at a pause, or where a hiss begins the word (which is also where the word before it ends)
+        "start_at_pause": rest[i : j + 1] | s["sure"][i : j + 1], "end_at_pause": rest[i + 1 : j + 2] | np.append(s["sure"][i + 1 : j + 1], False),
     }  # fmt: skip
 
 
-def edges(clip: dict, frames: int) -> tuple[np.ndarray, np.ndarray]:
+def edges(clip: dict, frames: int, other: float = IN_SPEECH) -> tuple[np.ndarray, np.ndarray]:
     """For each frame of a clip, whether a word starts and whether one ends there, and how much each answer counts."""
     target = np.zeros((frames, 2), dtype=np.float32)
     weight = np.ones((frames, 2), dtype=np.float32)
@@ -138,19 +197,19 @@ def edges(clip: dict, frames: int) -> tuple[np.ndarray, np.ndarray]:
             weight[max(f - reach, 0) : f + reach + 1, channel] = 0.0
         for f, pause in zip(where, at_pause):
             target[f, channel] = 1.0
-            weight[f, channel] = 1.0 if pause else IN_SPEECH
+            weight[f, channel] = 1.0 if pause else other
     return target, weight
 
 
 class Batches:
     """Item `step` is a whole batch of clips, made from the step's own random numbers."""
 
-    def __init__(self, folders: list[str], model: str, steps: int, batch_seconds: float, seed: int, held_back: bool):
-        self.model, self.steps, self.batch_seconds, self.seed = model, steps, batch_seconds, seed
+    def __init__(self, folders: list[str], labels: str, model: str, steps: int, batch_seconds: float, seed: int, held_back: bool, other: float = IN_SPEECH):
+        self.model, self.steps, self.batch_seconds, self.seed, self.other = model, steps, batch_seconds, seed, other
         self.stretches = []
         for folder in map(Path, folders):
             passages = json.loads((folder / "passages.json").read_text(encoding="utf-8"))
-            words = json.loads((folder / "texts.json").read_text(encoding="utf-8"))
+            words = json.loads((folder / labels).read_text(encoding="utf-8"))
             for p in passages:
                 p["waves"] = str(folder / "waves.bin")
             keep = [k for k in range(len(passages)) if (k % 25 == 0) == held_back]  # experiment 10 holds back the same ones
@@ -193,7 +252,7 @@ class Batches:
         text = [self.prompt + " ".join(c["text"]) + "<|endoftext|>" for c in clips]
         batch = self.processor(audio=[c["wave"] for c in clips], text=text, output_labels=True, sampling_rate=RATE, return_tensors="pt")
         frames = batch["input_features"].shape[1]
-        made = [edges(c, int(batch["attention_mask"][k].sum())) for k, c in enumerate(clips)]
+        made = [edges(c, int(batch["attention_mask"][k].sum()), self.other) for k, c in enumerate(clips)]
         target = np.zeros((len(clips), frames, 2), dtype=np.float32)
         weight = np.zeros((len(clips), frames, 2), dtype=np.float32)
         for k, (t, w) in enumerate(made):
@@ -253,8 +312,9 @@ def losses(model, batch: dict, device, edge_gain: float) -> dict:
 
 
 def near(logits: np.ndarray, batch: dict) -> dict:
-    """How near each true start and end the output's strongest frame within 0.1 s of it lies, in frames (signed)."""
-    found = {"start_at_pause": [], "start_in_speech": [], "end_at_pause": [], "end_in_speech": []}
+    """How near each labelled start and end the output's strongest frame within 0.1 s of it lies, in frames (signed):
+    apart for the edges the signal gives exactly (at a pause, or a hiss) and for the others."""
+    found = {"start_exact": [], "start_other": [], "end_exact": [], "end_other": []}
     strength = {k: [] for k in found}
     for k, (starts, start_pause, ends, end_pause) in enumerate(batch["at_pause"]):
         frames = int(batch["attention_mask"][k].sum())
@@ -263,7 +323,7 @@ def near(logits: np.ndarray, batch: dict) -> dict:
                 f = min(max(int(round(t / FRAME_S)), 0), frames - 1)
                 lo, hi = max(f - 10, 0), min(f + 11, frames)
                 window = logits[k, lo:hi, channel]
-                key = f"{name}_{'at_pause' if pause else 'in_speech'}"
+                key = f"{name}_{'exact' if pause else 'other'}"
                 found[key].append(lo + int(window.argmax()) - f)
                 strength[key].append(float(window.max()))
     return {k: (np.array(v), np.array(strength[k])) for k, v in found.items()}
@@ -313,7 +373,7 @@ def probe(args) -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = load(args.model, device)
-    held = loader(Batches(args.data, args.model, args.batches, args.batch_seconds, 7, True), args.workers)
+    held = loader(Batches(args.data, args.labels, args.model, args.batches, args.batch_seconds, 7, True), args.workers)
     costs, table = check(model, held, device, args.edge_gain)
     print("held back, as published: " + "  ".join(f"{k} {v:.4f}" for k, v in costs.items()))
     print(table)
@@ -339,8 +399,8 @@ def train(args) -> None:
     schedule = torch.optim.lr_scheduler.LambdaLR(opt, rate)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    feed = loader(Batches(args.data, args.model, args.steps, args.batch_seconds, args.seed, False), args.workers)
-    held = loader(Batches(args.data, args.model, args.valid_batches, args.batch_seconds, 7, True), 2)
+    feed = loader(Batches(args.data, args.labels, args.model, args.steps, args.batch_seconds, args.seed, False, args.other), args.workers)
+    held = loader(Batches(args.data, args.labels, args.model, args.valid_batches, args.batch_seconds, 7, True), 2)
     costs, table = check(model, held, device, args.edge_gain)
     print("step     0  held back: " + "  ".join(f"{k} {v:.4f}" for k, v in costs.items()) + "\n" + table, flush=True)
     started, heard, running = time.time(), 0.0, {}
@@ -370,15 +430,117 @@ def train(args) -> None:
     print("saved", out / "model", flush=True)
 
 
+def place(start_scores: np.ndarray, end_scores: np.ndarray, rough: list, window: int = 48, penalty: float = 0.05, shortest: int = 6) -> list | None:
+    """Each word's start and end frame: the best-scoring frames, in order, each word at least `shortest` frames.
+
+    `rough` is each word's (start, end) frame from the rough output. An edge may lie anywhere in the gap the rough
+    output leaves beside it at no cost, and up to `window` frames outside that, at `penalty` a frame.
+    """
+    frames, n, at = start_scores.shape[0], len(rough), np.arange(start_scores.shape[0])
+    total, back = None, []
+    for k in range(2 * n):
+        i, is_end = divmod(k, 2)
+        if is_end:
+            lo, hi = rough[i][1], (rough[i + 1][0] if i + 1 < n else rough[i][1])
+        else:
+            lo, hi = (rough[i - 1][1] if i else rough[i][0]), rough[i][0]
+        lo, hi = min(lo, hi), max(lo, hi)
+        away = np.maximum(lo - at, 0) + np.maximum(at - hi, 0)
+        score = np.where(away <= window, (end_scores if is_end else start_scores) - penalty * away, -np.inf)
+        if total is None:
+            total = score
+            back.append(None)
+            continue
+        best = np.maximum.accumulate(total)
+        where = np.maximum.accumulate(np.where(total >= best, at, 0))
+        gap = shortest if is_end else 0
+        reach, source = np.full(frames, -np.inf), np.zeros(frames, dtype=int)
+        reach[gap:], source[gap:] = best[: frames - gap], where[: frames - gap]
+        total = score + reach
+        back.append(source)
+    if not np.isfinite(total.max()):
+        return None
+    f, placed = int(total.argmax()), []
+    for k in range(2 * n - 1, -1, -1):
+        placed.append(f)
+        if back[k] is not None:
+            f = int(back[k][f])
+    placed.reverse()
+    return [(placed[2 * i], placed[2 * i + 1]) for i in range(n)]
+
+
+def measure(model_dir: str, passages_path: str, cache: str, limit: int | None) -> None:
+    import torch
+    from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+    from transformers.models.cohere_asr_v2.modeling_cohere_asr_v2 import CohereAsrV2AlignmentLogits
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+    processor = AutoProcessor.from_pretrained(model_dir)
+    model = AutoModelForSpeechSeq2Seq.from_pretrained(model_dir, dtype=torch.float32).to(device).eval()
+    passages = json.loads(Path(passages_path).read_text())[:limit]
+    kinds = ["ayah_start", "ayah_end", "pause_start", "pause_end", "hiss_start"]
+    errors = {who: {k: [] for k in kinds} for who in ("the engine", "the library's placing", "our placing")}
+    timed = 0
+    for p in passages:
+        wave = np.load(Path(cache) / f"{p['index']:04d}.npz")["wave"].astype(np.float32) / 32767
+        rows = [written(w).split() for w in p["words"]]  # a basmala is one row of four words
+        text = " ".join(" ".join(r) for r in rows)
+        inputs = processor.apply_transcription_request(wave, language="ar").to(device, dtype=model.dtype)
+        with torch.inference_mode():
+            encoded = model.model.encoder(inputs.input_features, attention_mask=inputs.attention_mask, output_hidden_states=True)
+            logits = model.get_alignment_logits(encoded, inputs.input_features, inputs.attention_mask)
+
+        def words(given) -> list | None:
+            got = processor.align_word_timestamps(text, given, inputs.attention_mask, language="ar", audio_chunk_index=inputs.audio_chunk_index)
+            got = got[0] if isinstance(got, list) else got
+            return [c["timestamp"] for c in got["chunks"]] if len(got["chunks"]) == sum(len(r) for r in rows) else None
+
+        library = words(logits)
+        rough = words(CohereAsrV2AlignmentLogits(word_timestamp_logits=logits.word_timestamp_logits))
+        if library is None or rough is None:
+            continue
+        lengths = inputs.attention_mask.sum(1).tolist()
+        scores = torch.cat([logits.word_boundary_logits[k, :n] for k, n in enumerate(lengths)]).float()
+        scores = torch.nn.functional.logsigmoid(scores).cpu().numpy().astype(np.float64)
+        ours = place(scores[:, 0], scores[:, 1], [(int(round(a / FRAME_S)), int(round(b / FRAME_S))) for a, b in rough])
+        ours = library if ours is None else [(a * FRAME_S, b * FRAME_S) for a, b in ours]
+        timed += 1
+        by_row, at = {"the library's placing": ([], []), "our placing": ([], [])}, 0
+        for r in rows:
+            for who, times in (("the library's placing", library), ("our placing", ours)):
+                by_row[who][0].append(times[at][0])
+                by_row[who][1].append(times[at + len(r) - 1][1])
+            at += len(r)
+        by_row["the engine"] = (p["starts"], p["ends"])
+        for kind, row, early, late in p["checks"]:
+            for who, (starts, ends) in by_row.items():
+                t = starts[row] if kind.endswith("start") else ends[row]
+                errors[who][kind].append(min(t - early, 0.0) + max(t - late, 0.0))
+    print(f"{model_dir}: {timed} of {len(passages)} passages timed in full; error in ms, bias is the median signed error")
+    print(f"{'':48} {'n':>5} {'bias':>7} {'median':>7} {'p90':>7} {'<=20ms':>7} {'<=50ms':>7} {'<=100ms':>7} {'>300ms':>7}")
+    names = {"ayah_start": "ayah start", "ayah_end": "ayah end", "pause_start": "word start after a pause", "pause_end": "word end before a pause", "hiss_start": "word start, no pause (hiss)"}
+    for kind in kinds:
+        for who in errors:
+            e = np.array(errors[who][kind])
+            a = np.abs(e)
+            if e.size:
+                print(f"{names[kind] + ', ' + who:48} {e.size:>5} {np.median(e) * 1000:>+7.0f} {np.median(a) * 1000:>7.0f} {np.percentile(a, 90) * 1000:>7.0f} "
+                      f"{(a <= 0.02).mean():>7.1%} {(a <= 0.05).mean():>7.1%} {(a <= 0.1).mean():>7.1%} {(a > 0.3).mean():>7.1%}")  # fmt: skip
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    t = sub.add_parser("texts")
+    t = sub.add_parser("label")
     t.add_argument("folders", nargs="+")
+    t.add_argument("--engine", help="folder of the engine's letter model, to time the passages again with it")
+    t.add_argument("--to", default="labels.json")
+    t.add_argument("--procs", type=int, default=8)
     for name in ("probe", "train"):
         p = sub.add_parser(name)
         p.add_argument("--model", required=True, help="folder with the model's files")
-        p.add_argument("--data", required=True, nargs="+", help="folders made by experiment 10's `pack`, with texts.json")
+        p.add_argument("--data", required=True, nargs="+", help="folders made by experiment 10's `pack`, labelled by `label`")
+        p.add_argument("--labels", default="labels.json", help="the labels' file in each folder")
         p.add_argument("--batch-seconds", type=float, default=100.0)
         p.add_argument("--workers", type=int, default=6)
         p.add_argument("--edge-gain", type=float, default=5.0, help="how much more a missed start or end costs than a false one")
@@ -392,14 +554,22 @@ def main() -> None:
     r.add_argument("--read", type=float, default=0.5, help="weight of the reading's cost")
     r.add_argument("--placed", type=float, default=0.5, help="weight of the cost of placing words roughly")
     r.add_argument("--edges", type=float, default=10.0, help="weight of the cost of starts and ends")
+    r.add_argument("--other", type=float, default=IN_SPEECH, help="what a start or end counts for where the signal does not give it; 0 leaves those out")
     r.add_argument("--freeze-decoder", action="store_true")
     r.add_argument("--valid-batches", type=int, default=16)
     r.add_argument("--log-every", type=int, default=25)
     r.add_argument("--check-every", type=int, default=500)
     r.add_argument("--seed", type=int, default=1)
+    m = sub.add_parser("measure")
+    m.add_argument("model")
+    m.add_argument("passages", help="experiment 11's passages.json")
+    m.add_argument("cache", help="experiment 2's cache of the passages' sound")
+    m.add_argument("--limit", type=int)
     args = parser.parse_args()
-    if args.command == "texts":
-        texts(args.folders)
+    if args.command == "measure":
+        measure(args.model, args.passages, args.cache, args.limit)
+    elif args.command == "label":
+        label(args.folders, args.engine, args.to, args.procs)
     else:
         {"probe": probe, "train": train}[args.command](args)
 
