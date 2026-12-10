@@ -144,7 +144,8 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
 
 Where a word begins with a hiss straight after a voiced sound, a second and much larger
 model finds its start more exactly than the engine or the phone-level aligner do (95% within
-20 ms on the test reciters, against 64% and 83%). It is Cohere Transcribe 2 nano trained
+20 ms on the test reciters, against 64% and 83%), and so where one begins with a ta, a kaf,
+a qaf or a fa straight after a vowel (95 to 100%). It is Cohere Transcribe 2 nano trained
 further here on recitation (`experiments/exp12_transcribe`; the trained model is not
 published yet). It runs apart from the engine, with torch and a graphics card, and writes
 for each recording how strongly a word starts at each 10 ms of it:
@@ -245,9 +246,12 @@ as well, and again every word was found:
 - And one thing inside running speech: where a hiss begins. 2,939 words of these recordings
   begin with one straight after a voiced sound, and for 63% of them the hiss is clear enough
   to time. Their starts are within 20 ms of it for 62% as the engine alone has them, 92.5%
-  with the phone-level aligner, and 98.5% moved to the second model's marks
-  (`exp12.py results`), which is how the timings now stand. That is 1,704 word starts moved,
-  by 10 ms at the median; every other time is as it was.
+  with the phone-level aligner, and 98% moved to the second model's marks
+  (`exp12.py results`), which is how the timings now stand. With them 6,300 starts at a
+  closing of the mouth were moved to the marks, which these recordings are too full of echo
+  to check: by 10 to 30 ms at the median, and by over 50 ms for one in eight, where the mark
+  nearly always sides with the engine's own start against the aligner's (for a qaf with
+  neither: it is 70 ms before the engine's, at the closing). Every other time is as it was.
 - Why quran.com's times drift from these files is not known here. They may have been made
   on another copy of the audio.
 - quran.com begins each word where the one before ended, silence included, and has no
@@ -474,7 +478,7 @@ Each number comes from a script under `experiments/`.
   the letter model's work; the trained model hears the recording with no text and marks
   where words start, and a join the engine found is moved to the strongest mark within
   0.15 s of it (anything from 0.06 to 0.25 s does the same). Only the joins the signal can
-  judge are moved, a word beginning with a hiss after a voiced sound. On all 238 test
+  judge are moved: at first, a word beginning with a hiss after a voiced sound. On all 238 test
   passages, 481 such joins (`exp12.py joins`): within 20 ms for 64% as the engine has
   them, 83% with the phone-level aligner, 95% on the marks, whether the aligner ran first
   or not. At the 9,213 other joins the marks sit where the engine's times do: 10 ms away
@@ -494,6 +498,16 @@ Each number comes from a script under `experiments/`.
   start for it: on the test reciters 70% of them are then within 20 ms of the closing and
   all within 50 (`exp12.py joins`; 27 words, so the 70 is rough). Hani ar-Rifai's Quran has
   1,375 such words; his results have not been made again with this.
+
+  Those closings then went to the model as exact labels beside the hisses (`exp12.py label
+  --closings`: 4,900 more exact starts in the 39 hours, and a qaf whose closing is not
+  found given no label at all), and a run trained on them marks them on the test reciters:
+  within 20 ms for 95% of fa, 98% of ta, 96% of kaf and all 29 of qaf, with hisses as before
+  (95%). Alone on the 55 passages of the table it is a word or three lower at pauses (86,
+  93, 90, 93, and 95% on the last row), so it serves for marks and the earlier run stands in
+  the table. `tawqit/edges.py` now moves joins of both kinds. That the model had already
+  bettered the engine at ta, kaf and fa before it was taught them says it does not only
+  repeat its labels; that it had the qaf wrong, as they did, says how far that goes.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
 
