@@ -549,6 +549,17 @@ Each number comes from a script under `experiments/`.
   run stands in the table. `tawqit/edges.py` now moves joins of both kinds. That the model had already
   bettered the engine at ta, kaf and fa before it was taught them says it does not only
   repeat its labels; that it had the qaf wrong, as they did, says how far that goes.
+
+  Pauses it does repeat. Eight of the sixteen reciters it learns from have under 21 dB from
+  loud to quiet (the best known among them), and the engine that labelled them was missing
+  their pauses. Asked alone where the reciter stopped (`exp12.py rests`: at the joins of two
+  ayahs in the test passages, where there always is a pause), that run's marks show one at
+  220 of the 444 on the four test reciters with such recordings, where the engine now finds
+  370. A further run left those eight out and had the quiet recordings heard in measured
+  rooms and over noise, with the labels of the clean sound (`--min-range`, `--rooms`): 274.
+  Better, and still behind the engine, to whose pauses it would add 11 at those joins and
+  some 130 inside ayahs that nothing vouches for. So the pauses stay the engine's, and the
+  earlier run still makes the marks.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
 

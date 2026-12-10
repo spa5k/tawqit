@@ -790,7 +790,8 @@ def rests(marks_dirs: list[str]) -> None:
     """Does a model hear the pauses? Experiment 2's passages are single ayahs' files set end to end, so the
     reciter stopped at every join of two ayahs. For the engine and for each folder of marks: at how many of
     those joins a pause is found, by reciter; how many pauses are found inside ayahs, and how many of those
-    where the two words meet in a held nasal sound, where there should be next to none."""
+    where the two words meet in a held nasal sound, where there should be next to none. And the same for
+    the engine's pauses with each model's added to them."""
     root = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(root / "experiments" / "exp02_align"))
     import exp02
@@ -801,7 +802,7 @@ def rests(marks_dirs: list[str]) -> None:
     exp02._init_eval("clean")
     corpus = exp02._state["corpus"]
     passages = json.loads(exp02.PASSAGES.read_text())
-    names = ["engine", *[Path(d).name for d in marks_dirs]]
+    names = ["engine", *[Path(d).name for d in marks_dirs], *[f"engine or {Path(d).name}" for d in marks_dirs]]
     tally: dict = {}
     for index, p in enumerate(passages):
         files = [Path(d) / f"{index:04d}.npy" for d in marks_dirs]
@@ -820,6 +821,7 @@ def rests(marks_dirs: list[str]) -> None:
             between, nasal = (before.surah, before.ayah) != (word.surah, word.ayah), hummed(before, word)
             lo, hi = al.last[i - 1] * LETTER_S - 0.3, al.first[i] * LETTER_S + 0.3  # around the two words' nearest letters
             found = [starts[i] - ends[i - 1] > 0.05, *[bool(((r[:, 0] < hi) & (r[:, 1] > lo) & (r[:, 0] > lo - 0.5) & (r[:, 1] < hi + 0.5)).any()) for r in shown]]
+            found += [found[0] or f for f in found[1:]]  # what the marks would add to the engine's
             for name, f in zip(names, found):
                 t = mine[name]
                 if between:
