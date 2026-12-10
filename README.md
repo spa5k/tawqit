@@ -254,6 +254,31 @@ as well, and again every word was found:
   segment for 1,551 of the words (2%); al-Fatiha's first ayah is one segment. Its timings
   are fetched to be compared and are not kept in this repository.
 
+Against another open timing set, [voltarostudio/quran-word-timings-mp3quran](https://huggingface.co/datasets/voltarostudio/quran-word-timings-mp3quran)
+(139 recitations on mp3quran.net's files, made with quran-asr-tiny and forced alignment;
+its times are whole steps of 40 ms). The same reciter's 114 files from mp3quran, the very
+ones that set timed, went through the engine alone, with no phone-level aligner
+(`experiments/exp12_transcribe/versus.py`):
+
+- Every word found again, none in another surah. The two sets put a word's start 20 ms
+  apart at the median, within 100 ms for 98%.
+- Where a hiss begins (1,737 words both sides lead to the same hiss): this engine's start is
+  within 20 ms for 62%, and for 98% on the second model's marks; theirs for 13%, 64 ms late
+  at the median. That set takes the letter's mark as it comes, and this engine takes off
+  the mark's usual delay.
+- Ayah starts, against where the sound comes back: level. 36% within 20 ms here and 35%
+  there; within 50 ms, 62% here and 74% there.
+- Ayah ends, against where the sound stops: both far out, 340 ms late at the median here
+  and 415 ms there. Neither sees most of this reciter's pauses. He breathes in as his voice
+  stops, the engine's detector hears the breath as sound (in Ya-Sin it finds 18 silences
+  where a plain threshold on loudness finds 176), and the ayah's last word runs on to the
+  next ayah. With the phone-level aligner the engine's ends were 105 ms out on quran.com's
+  files, as above; without it they are no better than that set's. A trial that also counts a
+  stretch at the background's level as a pause puts 84% of ayah ends within 20 ms on five
+  surahs, but against that same threshold, which proves nothing; it does find a pause at 83%
+  of the 459 places where the aligner had found one the engine missed, and its starts there
+  are within 50 ms of the aligner's for 82%. That is the next thing to make sound.
+
 The page shows both for these recordings. A switch puts quran.com's timings beside the
 engine's: in the text the word quran.com has sounding is underlined as the engine's is
 boxed, the line at the foot gives quran.com's words a row of their own under the engine's,
@@ -513,6 +538,7 @@ plays that. Anyone using the timings with the original files needs to check this
 | Reference aligner in experiment 3 | [Quran-Lab/mfa-quran-hafs](https://huggingface.co/Quran-Lab/mfa-quran-hafs) with the Montreal Forced Aligner | Apache-2.0 |
 | Test audio | [EveryAyah](https://everyayah.com), [QuranicAudio](https://quranicaudio.com) | not redistributed here |
 | Timings compared against | [quran.com](https://quran.com)'s API, `chapter_recitations` with segments | not redistributed here |
+| Timings compared against | [voltarostudio/quran-word-timings-mp3quran](https://huggingface.co/datasets/voltarostudio/quran-word-timings-mp3quran), on recordings from [mp3quran.net](https://www.mp3quran.net) | CC BY 4.0; not redistributed here |
 | Learner clips in experiment 7 | [RetaSy/quranic_audio_dataset](https://huggingface.co/datasets/RetaSy/quranic_audio_dataset) (Salameh et al., [arXiv 2405.02675](https://arxiv.org/abs/2405.02675)) | none stated; not redistributed here |
 
 ## Licence
