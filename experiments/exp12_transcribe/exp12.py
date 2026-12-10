@@ -57,6 +57,14 @@ BASMALA_ROW = "بسم الله الرحمن الرحيم"  # how experiment 10 w
 MARKS = re.compile("[ً-ٰٟۖ-ۭـ࣓-ࣿ]")
 IN_SPEECH = 0.25  # what a start or end counts for where the signal does not give it
 BESIDE_PAUSE, BESIDE_SPEECH = 2, 5  # frames either side of an exact edge, and of another, not counted as "no edge here"
+# A word that begins with one of these straight after a vowel begins as the mouth closes for it: the level falls
+# 18 dB and more, stays down, and comes back. The engine and the phone-level aligner put a ta, a kaf or a fa
+# there; a qaf they put where it is let go, 95 ms later at the median. So where a qaf's closing is not found, the
+# engine's time is no label at all, and nothing is asked of the model for some way either side of it.
+CLOSING = "تطكقف"
+LET_GO_LATE = "ق"
+BLIND = (15, 5)  # frames before and after such a start that nothing is asked for
+LEVEL_HOP = 40  # 2.5 ms
 
 
 def written(word: str) -> str:
@@ -65,6 +73,58 @@ def written(word: str) -> str:
 
 
 _state: dict = {}
+
+
+def level(wave: np.ndarray) -> np.ndarray:
+    """Level in dB, 10 ms windows every 2.5 ms."""
+    size, window = 160, np.hanning(160)
+    n = (wave.shape[0] - size) // LEVEL_HOP + 1
+    out = np.empty(max(n, 0))
+    for a in range(0, n, 20000):  # a long recording, a part at a time
+        idx = np.arange(a, min(a + 20000, n))[:, None] * LEVEL_HOP + np.arange(size)[None, :]
+        out[a : a + idx.shape[0]] = 10 * np.log10((wave[idx] ** 2 * window).mean(axis=1) + 1e-10)
+    return out
+
+
+def closing_onset(lv: np.ndarray, near: float, fall_db: float = 18.0) -> float | None:
+    """When the mouth closes, if it does so once within a quarter of a second of `near`: the level falls from a
+    full voice, stays down for 30 to 200 ms, and comes back. None if it does not, or does so twice."""
+    offset, step = 80 / RATE, LEVEL_HOP / RATE
+    a, b = max(int((near - 0.25 - offset) / step), 0), min(int((near + 0.25 - offset) / step), lv.shape[0])
+    if b - a < 100:
+        return None
+    seg = lv[a:b]
+    lo, hi = np.percentile(seg, [10, 85])
+    if hi - lo < fall_db:
+        return None
+    padded = np.concatenate([[False], seg < (lo + hi) / 2, [False]])
+    turns = np.flatnonzero(padded[1:] != padded[:-1])
+    found = None
+    for s, e in zip(turns[::2], turns[1::2]):
+        if not 12 <= e - s <= 80 or s < 24 or e > seg.shape[0] - 8:
+            continue
+        if np.median(seg[s - 24 : s]) < lo + 0.7 * (hi - lo):
+            continue
+        if found is not None:
+            return None
+        found = (a + s) * step + offset
+    return found
+
+
+def closes(before: str, word: str) -> str | None:
+    """The first sound of `word` (Uthmani text, as is `before`) if the signal may show where it begins when
+    read on after `before`: one of CLOSING, after a vowel. After "al-" the first sound heard is the lam, or
+    the letter that swallows it."""
+    from tawqit.letters import _key, letters
+
+    keys = [_key(u) for u in letters(word)]
+    if keys[:2] == ["ا", "ل"] and len(keys) > 2:
+        first = keys[2] if keys[2] in "تثدذرزسشصضطظلن" else "ل"
+    else:
+        first = keys[0]
+    last = letters(before)[-1]
+    voiced = bool(set("َُِ") & set(last)) or _key(last) in "اوي"
+    return first if first in CLOSING and voiced else None
 
 
 def _kept(job: tuple[dict, str]) -> list | None:
@@ -105,14 +165,30 @@ def _timed(job: tuple[dict, str]) -> list | None:
         if starts[i] == ends[i - 1] and abs(onset - starts[i]) <= 0.15 and rows[i - 1][1] < onset < rows[i][2]:
             rows[i][1] = rows[i - 1][2] = float(onset)
             rows[i][3] = True
+    if _state["closings"]:
+        lv = level(heard)
+        for i in range(1, len(rows)):
+            w, v = int(aligned.words[i]), int(aligned.words[i - 1])
+            if w < 0 or v < 0 or aligned.restart[i] or starts[i] != ends[i - 1] or rows[i][3]:
+                continue
+            sound = closes(corpus.words[v].text, corpus.words[w].text)
+            if sound is None:
+                continue
+            onset = closing_onset(lv, float(starts[i]))
+            if onset is not None and abs(onset - starts[i]) <= 0.2 and rows[i - 1][1] < onset < rows[i][2]:
+                rows[i][1] = rows[i - 1][2] = float(onset)
+                rows[i][3] = True
+            elif sound in LET_GO_LATE:
+                rows[i][3] = None  # the engine's time is where the sound is let go: no label
     return [[text, round(a, 3), round(b, 3), sure] for text, a, b, sure in rows]
 
 
-def _init(engine: str | None) -> None:
+def _init(engine: str | None, closings: bool = False) -> None:
     from tawqit.text import Corpus
 
     root = Path(__file__).resolve().parents[2]
     _state["corpus"] = Corpus(root / "data" / "text" / "hafs_uthmani.json")
+    _state["closings"] = closings
     if engine:
         sys.path.insert(0, str(root / "experiments" / "exp02_align"))
         import exp02
@@ -125,18 +201,19 @@ def _init(engine: str | None) -> None:
                       acoustic=Acoustic(Path(engine) / "model.int8.onnx", Path(engine) / "tokens.txt", threads=1))  # fmt: skip
 
 
-def label(folders: list[str], engine: str | None, to: str, procs: int) -> None:
+def label(folders: list[str], engine: str | None, to: str, procs: int, closings: bool = False) -> None:
     """Beside each folder's passages, their words in the spelling the model reads, each with its times."""
     from multiprocessing import Pool
 
-    with Pool(procs, initializer=_init, initargs=(engine,)) as pool:
+    with Pool(procs, initializer=_init, initargs=(engine, closings)) as pool:
         for folder in map(Path, folders):
             passages = json.loads((folder / "passages.json").read_text(encoding="utf-8"))
             out = pool.map(_timed if engine else _kept, [(p, str(folder / "waves.bin")) for p in passages], chunksize=8)
             (folder / to).write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
             kept = [rows for rows in out if rows]
             print(f"{folder}: {len(kept)} of {len(out)} passages kept, {sum(len(r) for r in kept)} words, "
-                  f"{sum(row[3] for r in kept for row in r)} starts the signal gives", flush=True)  # fmt: skip
+                  f"{sum(row[3] is True for r in kept for row in r)} starts the signal gives, "
+                  f"{sum(row[3] is None for r in kept for row in r)} left without a label", flush=True)  # fmt: skip
 
 
 # ---------------------------------------------------------------------------------------------- clips
@@ -158,7 +235,8 @@ def stretches(passages: list, labels: list) -> list:
                 after = (rows[run[-1] + 1][1] if run[-1] + 1 < len(rows) else p["seconds"]) - mine[-1][2]
                 out.append({
                     "p": p, "text": [r[0] for r in mine], "starts": np.array([r[1] for r in mine]), "ends": np.array([r[2] for r in mine]),
-                    "sure": np.array([r[3] for r in mine], dtype=bool), "before": before, "after": after, "seconds": mine[-1][2] - mine[0][1],
+                    "sure": np.array([r[3] is True for r in mine]), "blind": np.array([r[3] is None for r in mine]),
+                    "before": before, "after": after, "seconds": mine[-1][2] - mine[0][1],
                 })  # fmt: skip
                 run = []
     return [s for s in out if s["seconds"] >= SHORTEST_S or len(s["text"]) >= 2]
@@ -190,6 +268,8 @@ def cut(s: dict, rng: np.random.Generator) -> dict | None:
         "starts": starts[i : j + 1] - a, "ends": ends[i : j + 1] - a,
         # exact: at a pause, or where a hiss begins the word (which is also where the word before it ends)
         "start_at_pause": rest[i : j + 1] | s["sure"][i : j + 1], "end_at_pause": rest[i + 1 : j + 2] | np.append(s["sure"][i + 1 : j + 1], False),
+        # no label: such a start, and the end of the word before it, which is the same moment
+        "start_blind": s["blind"][i : j + 1] & ~rest[i : j + 1], "end_blind": np.append(s["blind"], False)[i + 1 : j + 2] & ~rest[i + 1 : j + 2],
     }  # fmt: skip
 
 
@@ -197,14 +277,19 @@ def edges(clip: dict, frames: int, other: float = IN_SPEECH) -> tuple[np.ndarray
     """For each frame of a clip, whether a word starts and whether one ends there, and how much each answer counts."""
     target = np.zeros((frames, 2), dtype=np.float32)
     weight = np.ones((frames, 2), dtype=np.float32)
-    for channel, (times, at_pause) in enumerate(((clip["starts"], clip["start_at_pause"]), (clip["ends"], clip["end_at_pause"]))):
+    for channel, (times, at_pause, blind) in enumerate(((clip["starts"], clip["start_at_pause"], clip["start_blind"]),
+                                                        (clip["ends"], clip["end_at_pause"], clip["end_blind"]))):  # fmt: skip
         where = np.clip(np.rint(times / FRAME_S).astype(int), 0, frames - 1)
-        for f, pause in zip(where, at_pause):
-            reach = BESIDE_PAUSE if pause else BESIDE_SPEECH
-            weight[max(f - reach, 0) : f + reach + 1, channel] = 0.0
-        for f, pause in zip(where, at_pause):
-            target[f, channel] = 1.0
-            weight[f, channel] = 1.0 if pause else other
+        for f, pause, unknown in zip(where, at_pause, blind):
+            if unknown:
+                weight[max(f - BLIND[0], 0) : f + BLIND[1] + 1, channel] = 0.0
+            else:
+                reach = BESIDE_PAUSE if pause else BESIDE_SPEECH
+                weight[max(f - reach, 0) : f + reach + 1, channel] = 0.0
+        for f, pause, unknown in zip(where, at_pause, blind):
+            if not unknown:
+                target[f, channel] = 1.0
+                weight[f, channel] = 1.0 if pause else other
     return target, weight
 
 
@@ -661,6 +746,7 @@ def main() -> None:
     t.add_argument("--engine", help="folder of the engine's letter model, to time the passages again with it")
     t.add_argument("--to", default="labels.json")
     t.add_argument("--procs", type=int, default=8)
+    t.add_argument("--closings", action="store_true", help="with --engine: also mark the starts a closing of the mouth gives")
     for name in ("probe", "train"):
         p = sub.add_parser(name)
         p.add_argument("--model", required=True, help="folder with the model's files")
@@ -704,7 +790,7 @@ def main() -> None:
     elif args.command == "results":
         results(args.before, args.after, args.audio)
     elif args.command == "label":
-        label(args.folders, args.engine, args.to, args.procs)
+        label(args.folders, args.engine, args.to, args.procs, args.closings)
     else:
         {"probe": probe, "train": train}[args.command](args)
 
