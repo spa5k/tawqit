@@ -12,6 +12,7 @@
 # tools/mfa_local.py; MFA says where its `mfa` program is, if not in data/tools/mfa-env) and its model in
 # data/vendor/mfa-quran-hafs. Hani ar-Rifai's 114 recordings, 25 hours, took 28 minutes on 16 threads beside
 # another job; ENGINES and JOBS say how many recordings are listened to at once and how many threads align.
+# The engine needs about 1 GB for each hour of a recording.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 audio=$(realpath "$1") marks=${2:+$(realpath "$2")}
@@ -19,11 +20,8 @@ name=$(basename "$audio")
 mfa=${MFA:-data/tools/mfa-env/bin/mfa}
 engines=${ENGINES:-2}
 mkdir -p data/refine/logs
-for k in $(seq 0 $((engines - 1))); do
-    # shellcheck disable=SC2046
-    uv run -q tawqit --out data/demo --threads 4 ${marks:+--marks "$marks"} $(ls "$audio"/*.mp3 | awk "NR%$engines==$k") >"data/refine/logs/$name.engine.$k.log" 2>&1 &
-done
-wait
+# Each recording in a process of its own: one that runs out of memory loses only itself.
+ls "$audio"/*.mp3 | xargs -P "$engines" -n 1 uv run -q tawqit --out data/demo --threads 4 ${marks:+--marks "$marks"} >"data/refine/logs/$name.engine.log" 2>&1
 echo "listened to $(ls data/demo/"${name}"_*.json | wc -l) recordings"
 names=$(cd data/demo && ls "${name}"_*.json | sed 's/\.json$//')
 # shellcheck disable=SC2086

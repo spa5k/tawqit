@@ -11,6 +11,7 @@ _SHIFT = 160
 _LENGTH = 400
 _FFT = 512
 _EPS = np.finfo(np.float32).eps
+_BLOCK = 20000  # frames worked out together
 
 
 def decode(path: str, *, filters: str | None = None) -> np.ndarray:
@@ -76,14 +77,16 @@ def fbank(wave: np.ndarray) -> np.ndarray:
     """
     n = wave.shape[0]
     t = (n + _SHIFT // 2) // _SHIFT
-    idx = np.arange(t)[:, None] * _SHIFT + _SHIFT // 2 - _LENGTH // 2 + np.arange(_LENGTH)[None, :]
-    idx = np.where(idx < 0, -idx - 1, idx)
-    idx = np.clip(np.where(idx >= n, 2 * n - 1 - idx, idx), 0, n - 1)
-    frames = wave[idx].astype(np.float32)
-    frames = frames - frames.mean(axis=1, keepdims=True)
-    frames = np.concatenate([frames[:, :1] * (1 - 0.97), frames[:, 1:] - 0.97 * frames[:, :-1]], axis=1)
-    frames = frames * _WINDOW
-    spectrum = np.fft.rfft(frames, n=_FFT, axis=1)
-    power = (spectrum.real**2 + spectrum.imag**2).astype(np.float32)
-    mel = power[:, : _FFT // 2] @ _BANKS.T
-    return np.log(np.maximum(mel, _EPS))
+    out = np.empty((t, _BANKS.shape[0]), dtype=np.float32)
+    for a in range(0, t, _BLOCK):  # a block of frames at a time: the whole of a long recording at once needs gigabytes
+        idx = np.arange(a, min(a + _BLOCK, t))[:, None] * _SHIFT + _SHIFT // 2 - _LENGTH // 2 + np.arange(_LENGTH)[None, :]
+        idx = np.where(idx < 0, -idx - 1, idx)
+        idx = np.clip(np.where(idx >= n, 2 * n - 1 - idx, idx), 0, n - 1)
+        frames = wave[idx].astype(np.float32)
+        frames = frames - frames.mean(axis=1, keepdims=True)
+        frames = np.concatenate([frames[:, :1] * (1 - 0.97), frames[:, 1:] - 0.97 * frames[:, :-1]], axis=1)
+        frames = frames * _WINDOW
+        spectrum = np.fft.rfft(frames, n=_FFT, axis=1)
+        power = (spectrum.real**2 + spectrum.imag**2).astype(np.float32)
+        out[a : a + idx.shape[0]] = np.log(np.maximum(power[:, : _FFT // 2] @ _BANKS.T, _EPS))
+    return out

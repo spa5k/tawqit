@@ -13,11 +13,16 @@ _WIN = 320  # 20 ms
 
 def envelope_db(wave: np.ndarray) -> np.ndarray:
     """RMS level in dB, 20 ms windows centred every 5 ms."""
-    padded = np.concatenate([np.zeros(_WIN // 2, dtype=np.float64), wave.astype(np.float64) ** 2, np.zeros(_WIN // 2)])
-    cumulative = np.concatenate([[0.0], np.cumsum(padded)])
+    # The window of frame k is the hops k-2 to k+1, so the energy of each hop is summed first, a part of the
+    # recording at a time: the whole of a long one squared in float64 is gigabytes.
     n = wave.shape[0] // HOP + 1
-    starts = np.arange(n) * HOP
-    power = (cumulative[starts + _WIN] - cumulative[starts]) / _WIN
+    hops = np.zeros(n + 3, dtype=np.float64)
+    step = HOP * 100_000
+    for a in range(0, wave.shape[0], step):
+        x = wave[a : a + step].astype(np.float64) ** 2
+        x = np.concatenate([x, np.zeros(-x.shape[0] % HOP)])
+        hops[2 + a // HOP : 2 + a // HOP + x.shape[0] // HOP] = x.reshape(-1, HOP).sum(axis=1)
+    power = (hops[:n] + hops[1 : n + 1] + hops[2 : n + 2] + hops[3 : n + 3]) / _WIN
     return 10 * np.log10(np.maximum(power, 1e-12))
 
 
