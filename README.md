@@ -249,7 +249,7 @@ as well, and again every word was found:
   with the phone-level aligner, and 98% moved to the second model's marks
   (`exp12.py results`), which is how the timings now stand. With them 6,300 starts at a
   closing of the mouth were moved to the marks, which these recordings are too full of echo
-  to check: by 10 to 30 ms at the median, and by over 50 ms for one in eight, where the mark
+  to check: by 10 to 30 ms at the median, and by over 50 ms for one in six, where the mark
   nearly always sides with the engine's own start against the aligner's (for a qaf with
   neither: it is 70 ms before the engine's, at the closing). Every other time is as it was.
 - Why quran.com's times drift from these files is not known here. They may have been made
@@ -497,15 +497,16 @@ Each number comes from a script under `experiments/`.
   the median over 785 such words in the training passages, and the merge keeps the engine's
   start for it: on the test reciters 70% of them are then within 20 ms of the closing and
   all within 50 (`exp12.py joins`; 27 words, so the 70 is rough). Hani ar-Rifai's Quran has
-  1,375 such words; his results have not been made again with this.
+  1,375 such words; his results were not made again with the engine's change, and the
+  marks, below, move them instead.
 
   Those closings then went to the model as exact labels beside the hisses (`exp12.py label
   --closings`: 4,900 more exact starts in the 39 hours, and a qaf whose closing is not
   found given no label at all), and a run trained on them marks them on the test reciters:
   within 20 ms for 95% of fa, 98% of ta, 96% of kaf and all 29 of qaf, with hisses as before
-  (95%). Alone on the 55 passages of the table it is a word or three lower at pauses (86,
-  93, 90, 93, and 95% on the last row), so it serves for marks and the earlier run stands in
-  the table. `tawqit/edges.py` now moves joins of both kinds. That the model had already
+  (95%). Alone on the 55 passages of the table it is three or four words lower on four of
+  the five rows (86, 93, 90, 93, and 95% on the last), so it serves for marks and the earlier
+  run stands in the table. `tawqit/edges.py` now moves joins of both kinds. That the model had already
   bettered the engine at ta, kaf and fa before it was taught them says it does not only
   repeat its labels; that it had the qaf wrong, as they did, says how far that goes.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
