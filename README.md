@@ -427,12 +427,12 @@ Each number comes from a script under `experiments/`.
   inside running speech is for words that begin with a hiss, and such starts were among
   the exact labels in training (on other reciters). So it shows the model learned those
   starts; how it does on words beginning with other sounds is not measured, by this or by
-  anything else here. Three things found on the way:
+  anything else here. Four things found on the way:
   - Trained on the passages as experiment 10 first timed them, with the published letter
-    model, it reached 44% on that last row, below the engine: it learns its labels, errors
+    model, it reached 50% on that last row, below the engine: it learns its labels, errors
     and all.
   - Trained only on the edges the signal gives, it stops marking the others, and loses at
-    pauses too.
+    pauses too: one ayah start in ten is then over 0.3 s out.
   - The library lets an edge move at most 0.48 s from where the rough output put the word.
     A word whose last sound is held for two seconds before a pause was ended early (8% of
     word ends before a pause were over 0.3 s out). `exp12.py measure` places edges its own
