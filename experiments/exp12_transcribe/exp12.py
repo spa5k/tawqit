@@ -36,7 +36,7 @@ the project's environment. DATA_FOLDER is one made by experiment 10's `train.py 
 0.48 s from where the rough output put the word. A reciter who holds a word's last sound for
 two seconds before a pause is beyond that: the rough output's last letter comes early, and the
 word is ended there. Our way leaves an end, and the next word's start, free anywhere in the gap
-the rough output leaves between the two words.
+the rough output leaves between the two words, and takes each mark at its strongest frame.
 """
 
 import argparse
@@ -508,7 +508,9 @@ def measure(model_dir: str, passages_path: str, cache: str, limit: int | None) -
             continue
         lengths = inputs.attention_mask.sum(1).tolist()
         scores = torch.cat([logits.word_boundary_logits[k, :n] for k, n in enumerate(lengths)]).float()
-        scores = torch.nn.functional.logsigmoid(scores).cpu().numpy().astype(np.float64)
+        # As logits, not probabilities: a mark is strong over several frames, all of them near certain, and among
+        # probabilities that are all nearly one the penalty for distance picks the frame, 11 ms early at the median.
+        scores = scores.cpu().numpy().astype(np.float64)
         ours = place(scores[:, 0], scores[:, 1], [(int(round(a / FRAME_S)), int(round(b / FRAME_S))) for a, b in rough])
         ours = library if ours is None else [(a * FRAME_S, b * FRAME_S) for a, b in ours]
         timed += 1

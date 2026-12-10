@@ -140,6 +140,25 @@ It needs `data/vendor/mfa-quran-hafs/` (the dictionary and acoustic model from
 [Quran-Lab/mfa-quran-hafs](https://huggingface.co/Quran-Lab/mfa-quran-hafs)) and
 `data/text/quran-transcript/uthmani.xml` (the Tanzil text that dictionary is keyed on).
 
+### Joins from a second model (optional)
+
+Where a word begins with a hiss straight after a voiced sound, a second and much larger
+model finds its start more exactly than the engine or the phone-level aligner do (95% within
+20 ms on the test reciters, against 64% and 83%). It is Cohere Transcribe 2 nano trained
+further here on recitation (`experiments/exp12_transcribe`; the trained model is not
+published yet). It runs apart from the engine, with torch and a graphics card, and writes
+for each recording how strongly a word starts at each 10 ms of it:
+
+```sh
+python tools/marks.py MODEL_FOLDER data/marks FILE [FILE ...]
+uv run tawqit --marks data/marks FILE [FILE ...]
+```
+
+`tawqit` then moves those joins to the marks, `tools/refine.py merge` moves them again
+after the finer timing, and `tools/refine.py marks` does it for results already made. No
+other join is touched: at the rest the model only gives the engine's own times back (see
+[what is not known](#what-is-not-known)).
+
 ## How it works
 
 1. **Listen.** A letter-recognition model scores the audio a breath at a time: tawqit-small
@@ -179,7 +198,8 @@ On 238 passages from 8 reciters no model here was trained on, each given with no
   Truth here is read from the signal, on the 55 passages quiet enough to allow it.
 - Words spoken with no pause before them: 15 ms median error with the engine alone and
   8 ms with the finer timing (64% and 83% within 20 ms), checked only on words that begin
-  with a hissing sound.
+  with a hissing sound. With those starts moved to a second model's marks, 5 ms (95%); that
+  model was taught where a hiss begins, so this says nothing of other words.
 - Letters inside a word, checked the same way: 15 ms median alone, 7 ms with the finer
   timing (62% and 87% within 20 ms).
 - Clips of 10 seconds or more are placed correctly 98.6% of the time and wrongly 0.3%; clips
@@ -221,6 +241,12 @@ as well, and again every word was found:
 - This check is rougher than the one on the test passages: none of these recordings is
   quiet enough for that (18 dB from loud to quiet at the median, where 30 was asked).
   Decoded two ways, each file comes out the same length to 26 ms.
+- And one thing inside running speech: where a hiss begins. 2,939 words of these recordings
+  begin with one straight after a voiced sound, and for 63% of them the hiss is clear enough
+  to time. Their starts are within 20 ms of it for 62% as the engine alone has them, 92.5%
+  with the phone-level aligner, and 98.5% moved to the second model's marks
+  (`exp12.py results`), which is how the timings now stand. That is 1,704 word starts moved,
+  by 10 ms at the median; every other time is as it was.
 - Why quran.com's times drift from these files is not known here. They may have been made
   on another copy of the audio.
 - quran.com begins each word where the one before ended, silence included, and has no
@@ -391,11 +417,11 @@ Each number comes from a script under `experiments/`.
 
   | | as published | trained | the engine |
   |---|---|---|---|
-  | ayah start (236) | 16% | 85% | 87% |
+  | ayah start (236) | 16% | 88% | 87% |
   | ayah end (236) | 56% | 94% | 94% |
-  | word start after a pause (119) | 21% | 91% | 92% |
+  | word start after a pause (119) | 21% | 93% | 92% |
   | word end before a pause (119) | 69% | 93% | 96% |
-  | word start with no pause (88) | 6% | 86% | 60% |
+  | word start with no pause (88) | 6% | 99% | 60% |
 
   The last row is the reason to do this, and it needs care in reading: the only truth
   inside running speech is for words that begin with a hiss, and such starts were among
@@ -412,10 +438,24 @@ Each number comes from a script under `experiments/`.
     word ends before a pause were over 0.3 s out). `exp12.py measure` places edges its own
     way, an end being free anywhere in the gap up to the next word; none is then over
     0.3 s out. The table uses it.
+  - A mark has to be taken where it is strongest, as a logit. Taken as a probability it is
+    near certain over several frames, the nearest of which is not its peak: starts came out
+    11 ms early, and 86% of the last row within 20 ms where the table now has 99%. That
+    choice was made on these passages.
 
-  It is not in the engine yet: finding the place, following repeats and leaving out what
-  is not Quran are still the letter model's work, and this model has only been given
-  passages with their words.
+  In the engine it does one thing (`tawqit/edges.py`, `tools/marks.py`). Finding the place,
+  following repeats, leaving out what is not Quran and reading pauses off the silence stay
+  the letter model's work; the trained model hears the recording with no text and marks
+  where words start, and a join the engine found is moved to the strongest mark within
+  0.15 s of it (anything from 0.06 to 0.25 s does the same). Only the joins the signal can
+  judge are moved, a word beginning with a hiss after a voiced sound. On all 238 test
+  passages, 481 such joins (`exp12.py joins`): within 20 ms for 64% as the engine has
+  them, 83% with the phone-level aligner, 95% on the marks, whether the aligner ran first
+  or not. At the 9,213 other joins the marks sit where the engine's times do: 10 ms away
+  at the median, over 50 ms for 1 in 200. The aligner is further from both: 20 ms at the
+  median and over 50 ms for 1 in 6 at the 7,903 of those joins where no sound merges the
+  two words. So there the model has learned the engine's labels and adds nothing, and it
+  will learn more only from more starts that the signal gives: the next thing to find.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
 
@@ -430,7 +470,7 @@ plays that. Anyone using the timings with the original files needs to check this
 
 ## Layout
 
-- `src/tawqit/` — the engine: `acoustic`, `locate`, `align`, `timing`, `track`, `letters`, `joins`, `reading`, `cli`.
+- `src/tawqit/` — the engine: `acoustic`, `locate`, `align`, `timing`, `track`, `edges`, `letters`, `joins`, `reading`, `cli`.
 - `experiments/` — one folder per experiment, each a script that reproduces its numbers.
   `exp10_finetune/train.py` needs torch and runs apart from the engine, and
   `train_modal.py` runs it on a rented graphics card and `train_pc.sh` on a Linux machine
@@ -438,6 +478,7 @@ plays that. Anyone using the timings with the original files needs to check this
 - `demo/` — the page (Vite, Solid 2).
 - `tools/fetch_data.py` — downloads what `data/` needs.
 - `tools/refine.py`, `tools/mfa_modal.py`, `tools/mfa_local.py` — the optional finer timing.
+- `tools/marks.py` — the second model's marks for a recording; needs torch and transformers.
 - `tools/reciter_modal.py`, `tools/reciter_export.py` — a reciter's whole Quran, timed on rented
   machines and written out as one file of ayah and word times.
 - `tools/reference_qurancom.py` — quran.com's timings for a reciter, set beside the engine's.
@@ -455,7 +496,7 @@ plays that. Anyone using the timings with the original files needs to check this
 | Training code and checkpoint in experiment 10 | [Abdou/quran-asr-small](https://huggingface.co/Abdou/quran-asr-small), `code/` and `model.pt` | MIT |
 | Phone recitations trained on in experiment 10 | [tarteel-ai/tlog](https://huggingface.co/datasets/tarteel-ai/tlog); its terms must be accepted there | CC BY 4.0; not redistributed here |
 | Room responses in experiment 10 | [OpenSLR 28](https://www.openslr.org/28/), Room Impulse Response and Noise Database (Ko et al., 2017) | Apache-2.0 |
-| Aligner compared in experiment 11 | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and `-nano` | Apache-2.0 |
+| Aligner compared in experiment 11, and trained further in experiment 12 | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and `-nano` | Apache-2.0 |
 | Reference aligner in experiment 3 | [Quran-Lab/mfa-quran-hafs](https://huggingface.co/Quran-Lab/mfa-quran-hafs) with the Montreal Forced Aligner | Apache-2.0 |
 | Test audio | [EveryAyah](https://everyayah.com), [QuranicAudio](https://quranicaudio.com) | not redistributed here |
 | Timings compared against | [quran.com](https://quran.com)'s API, `chapter_recitations` with segments | not redistributed here |
