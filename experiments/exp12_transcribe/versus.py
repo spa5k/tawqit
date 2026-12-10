@@ -71,7 +71,7 @@ for path in sorted(results.glob("*.json")):
         apart.append(b["start"] - p[2])
         if not a["word"] or b["start"] - a["end"] > edges.TOUCHING_S:
             continue
-        if edges.shown(a, b):
+        if edges.shown(a, b) and not exp12.closes(a["text"], b["text"]):
             asked["hiss"] += 1
             lo = max(b["start"] - 0.6, 0.0)
             ratio = exp02.hiss(wave[int(lo * RATE) : int((b["start"] + 0.6) * RATE)])

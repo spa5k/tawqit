@@ -640,6 +640,9 @@ def joins(marks_dir: str, tracked_file: str | None = None) -> None:
     from tawqit.letters import Tajweed
     from tawqit.signal import activity
 
+    def exp02_hiss(before: dict, word: dict) -> bool:  # of the joins the signal shows, those a hiss shows
+        return edges.shown(before, word) and not closes(before["text"], word["text"])
+
     tracked = json.loads(Path(tracked_file or exp05.OUT / "tracked.json").read_text(encoding="utf-8"))
     aligned = json.loads((exp05.OUT / "mfa.json").read_text(encoding="utf-8"))["files"]
     tajweed = Tajweed(exp02.DATA / "vendor" / "quran-tajweed")
@@ -679,7 +682,7 @@ def joins(marks_dir: str, tracked_file: str | None = None) -> None:
                     row[1].append([t - f for t, f in zip(times, found)])
             at = int(round(starts[i] / edges.MARK_S))
             strongest = float(marks[max(at - 15, 0) : at + 16].max())
-            if edges.shown(before[i - 1], b):
+            if exp02_hiss(before[i - 1], b):
                 faint["hiss"].append(strongest < 0)
                 if not a.get("fine"):
                     continue
@@ -738,7 +741,9 @@ def results(before_dir: str, after_dir: str, audio_dir: str) -> None:
         wave = decode(str(next(Path(audio_dir).glob(f"{path.stem}.*"))))
         for i in range(1, len(before)):
             a, b = before[i - 1], before[i]
-            if "coarse" not in a or "coarse" not in b or b["coarse"][0] - a["coarse"][1] > edges.TOUCHING_S or not edges.shown(a, b):
+            if "coarse" not in a or "coarse" not in b or b["coarse"][0] - a["coarse"][1] > edges.TOUCHING_S:
+                continue
+            if not edges.shown(a, b) or closes(a["text"], b["text"]):  # a hiss, not a closing
                 continue
             asked += 1
             moved.append(after[i]["start"] - b["start"])

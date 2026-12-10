@@ -6,13 +6,15 @@ further on recitation) says, for every 10 ms of a recording, how strongly a word
 there, with no idea which word. Near where the letter model put a join, such a mark can be
 the better time for it.
 
-What the marks are worth is known for one kind of join only: a word that begins with a hiss
-straight after a sound that is none, where the signal shows the moment (`shown`). The model
-was trained on that moment and finds it on reciters it never heard: within 20 ms for 95% of
-such joins, against 64% for the letter model and 83% for the phone-level aligner. At every
-other join it was trained on the letter model's own times and gives them back, 10 ms away
-at the median, and nothing says which of the two is nearer. So only joins of the first kind
-are moved.
+What the marks are worth is known for two kinds of join only, those where the signal shows
+the moment (`shown`): a word that begins with a hiss straight after a sound that is none,
+and one that begins with a ta, a kaf, a qaf or a fa straight after a vowel, where the level
+falls as the mouth closes. The model was trained on those moments and finds them on reciters
+it never heard: within 20 ms for 95% of the first kind, against 64% for the letter model and
+83% for the phone-level aligner, and for 95 to 100% of the second, against 71 to 85% and 72
+to 94%. At every other join it was trained on the letter model's own times and gives them
+back, 10 ms away at the median, and nothing says which of the two is nearer. So only joins
+of those two kinds are moved.
 
 Where a reciter pauses, both edges are read off the silence (timing.py), which is more
 exact than either model, and no mark is looked at.
@@ -30,6 +32,9 @@ FAR = 0.05  # what each 10 ms between a mark and the join takes off the mark's s
 STAY = 0.0  # leaving a join where it is counts as a mark at even odds
 HISSES = "سشص"
 NOISY = "سشصزثفذظ"  # after one of these a hiss has no clear beginning
+CLOSING = "تكقف"  # the mouth closes for these, and after a vowel the level shows it
+SUN = "تثدذرزسشصضطظلن"
+VOWELS = set("َُِ")
 
 
 def joined(
@@ -99,13 +104,16 @@ def joined(
 
 def shown(before: dict, word: dict) -> bool:
     """Whether the signal itself shows where `word` begins when it is read straight after `before`:
-    with a hiss, after a sound that is none. (After "al-" the hiss is the first sound heard:
-    the lam is swallowed.) Both are rows of a result."""
+    with a hiss, after a sound that is none; or with a closing of the mouth, after a vowel. (After
+    "al-" the first sound heard is the lam, or the letter that swallows it.) Both are rows of a result."""
     if not before["word"] or not word["word"]:
         return False
     keys = [_key(u) for u in letters(word["text"])]
-    first = keys[2] if keys[:2] == ["ا", "ل"] and len(keys) > 2 else keys[0]
-    return first in HISSES and _key(letters(before["text"])[-1]) not in NOISY
+    first = (keys[2] if keys[2] in SUN else "ل") if keys[:2] == ["ا", "ل"] and len(keys) > 2 else keys[0]
+    last = letters(before["text"])[-1]
+    if first in HISSES:
+        return _key(last) not in NOISY
+    return first in CLOSING and (bool(VOWELS & set(last)) or _key(last) in "اوي")
 
 
 def mark(words: list[dict], marks: np.ndarray) -> dict:
