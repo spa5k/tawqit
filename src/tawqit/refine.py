@@ -23,9 +23,10 @@ import numpy as np
 
 from . import joins
 from .audio import SAMPLE_RATE
-from .letters import assign
+from .letters import _key, assign, letters
 from .signal import BAND_HOP_S
 from .text import Corpus
+from .timing import CLOSES_SOONER_S, first_sound
 
 PAUSE_S = 0.05  # words further apart than this are in different breath groups
 MAX_GROUP_S = 25.0
@@ -297,8 +298,11 @@ def merge(
             else:
                 earliest = heard - NEAR_EARLY_S
             near = earliest <= wanted <= heard + NEAR_LATE_S
-            edges.append(wanted if near else heard)
-            kept += not near
+            # A qaf the aligner starts where it is let go, the engine where the mouth closes for
+            # it (timing.CLOSES_SOONER_S): there the engine's start stands.
+            closing = bool(word["word"]) and first_sound("".join(_key(u) for u in letters(word["text"]))) in CLOSES_SOONER_S
+            edges.append(wanted if near and not closing else heard)
+            kept += not near or closing
             # A sound the two words share (joins.py). It is looked for only where the aligner's
             # boundary is believed: where that slid, its phones on either side are no better.
             # Nor where the aligner left a gap between the two, or the sound it names has a

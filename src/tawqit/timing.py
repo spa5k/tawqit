@@ -13,6 +13,12 @@ from .signal import sounding
 from .text import FILLER, Corpus
 
 SUN_LETTERS = "تثدذرزسشصضطظلن"
+# A stop begins when the mouth closes for it, and is heard when it is let go. The delays of the
+# letter marks were measured against a phone-level aligner, which starts a ta or a kaf at the
+# closing but a qaf where it is let go. The closing is sooner by this much: 78 ms at the
+# median over 785 qaf-initial words read on after a vowel in experiment 10's passages, where
+# the fall of the level shows it (experiment 12), and within 20 ms of that for two in three.
+CLOSES_SOONER_S = {"ق": 0.08}
 
 
 def first_sound(letters: str) -> str:
@@ -28,7 +34,8 @@ def first_sound(letters: str) -> str:
 def leads(corpus: Corpus, words: np.ndarray, lead_s: dict[str, float]) -> np.ndarray:
     """Seconds by which each word's first-letter mark trails the start of its first sound;
     `lead_s` is the acoustic model's delay for each sound (acoustic.LEAD_S)."""
-    return np.array([0.0 if w == FILLER else lead_s.get(first_sound(corpus.words[int(w)].letters), 0.0) for w in words])
+    sounds = ["" if w == FILLER else first_sound(corpus.words[int(w)].letters) for w in words]
+    return np.array([lead_s.get(s, 0.0) + CLOSES_SOONER_S.get(s, 0.0) if s else 0.0 for s in sounds])
 
 
 def spikes(wave: np.ndarray, aligned: Aligned, corpus: Corpus | None = None) -> tuple[np.ndarray, np.ndarray]:

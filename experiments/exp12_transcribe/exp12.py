@@ -622,7 +622,7 @@ def measure(model_dir: str, passages_path: str, cache: str, limit: int | None) -
                       f"{(a <= 0.02).mean():>7.1%} {(a <= 0.05).mean():>7.1%} {(a <= 0.1).mean():>7.1%} {(a > 0.3).mean():>7.1%}")  # fmt: skip
 
 
-def joins(marks_dir: str) -> None:
+def joins(marks_dir: str, tracked_file: str | None = None) -> None:
     """Experiment 5's check of words read on with no pause, with joins moved to the trained model's marks.
 
     The engine keeps the words and the pauses, and the model only says where, near a join the engine found, a
@@ -640,10 +640,11 @@ def joins(marks_dir: str) -> None:
     from tawqit.letters import Tajweed
     from tawqit.signal import activity
 
-    tracked = json.loads((exp05.OUT / "tracked.json").read_text(encoding="utf-8"))
+    tracked = json.loads(Path(tracked_file or exp05.OUT / "tracked.json").read_text(encoding="utf-8"))
     aligned = json.loads((exp05.OUT / "mfa.json").read_text(encoding="utf-8"))["files"]
     tajweed = Tajweed(exp02.DATA / "vendor" / "quran-tajweed")
     names = ["engine alone", "engine, joins on marks", "phone-level refinement", "refinement, joins on marks"]
+    closed: dict = {}  # by first sound: for each join, how far each of three starts is from where the mouth closes
     errors, asked = {name: [] for name in names}, 0
     pairs = ("marks from engine", "refinement from engine", "marks from refinement")
     apart = {kind: {pair: [] for pair in pairs} for kind in ("a sound merged or hidden", "any other")}
@@ -662,11 +663,20 @@ def joins(marks_dir: str) -> None:
         starts, ends = np.array([w["start"] for w in before]), np.array([w["end"] for w in before])
         touching = np.concatenate([[False], starts[1:] - ends[:-1] <= edges.TOUCHING_S])
         everywhere = edges.joined(starts, ends, marks, touching)[0]  # every join moved, to see what the marks say there
-        ratio = exp02.hiss(clean)
+        ratio, lv = exp02.hiss(clean), level(clean)
         for i in np.flatnonzero(touching):
             b, a = before[i], after[i]
             if not b["word"] or not before[i - 1]["word"]:
                 continue
+            sound = closes(before[i - 1]["text"], b["text"])
+            if sound and a.get("fine"):
+                times = (starts[i], everywhere[i], a["start"])
+                found = [closing_onset(lv, float(t)) for t in times]
+                row = closed.setdefault(sound, [0, []])
+                row[0] += 1
+                # only where all three lead to the same closing: else they are not judged by the same thing
+                if all(f is not None for f in found) and max(found) - min(found) < 0.005:
+                    row[1].append([t - f for t, f in zip(times, found)])
             at = int(round(starts[i] / edges.MARK_S))
             strongest = float(marks[max(at - 15, 0) : at + 16].max())
             if edges.shown(before[i - 1], b):
@@ -689,6 +699,13 @@ def joins(marks_dir: str) -> None:
     print(f"{'':<26} {'asked':>6} {'found':>8} {'bias':>7} {'median':>7} {'p90':>7} {'<=20ms':>7} {'<=50ms':>7}")
     for name in names:
         print(exp05._row(name, errors[name], asked))
+    print("\n== word start with no pause, after a vowel, against where the mouth closes for its first sound")
+    print(f"{'':<4} {'asked':>6} {'found':>6}   " + "   ".join(f"{name + ': bias, <=20, <=50 ms':>34}" for name in ("engine alone", "marks", "refinement")))
+    for sound, (n, rows) in sorted(closed.items(), key=lambda kv: -len(kv[1][1])):
+        e = np.array(rows)
+        if e.shape[0] >= 10:
+            print(f"{sound:<4} {n:>6} {e.shape[0]:>6}   " + "   ".join(
+                f"{np.median(e[:, k]) * 1000:>+16.0f} {np.mean(np.abs(e[:, k]) <= 0.02):>8.1%} {np.mean(np.abs(e[:, k]) <= 0.05):>8.1%}" for k in range(3)))
     print("\n== every other join: how far apart the three put it, in ms")
     print(f"{'':<50} {'n':>6} {'bias':>6} {'median':>7} {'p90':>6} {'>50ms':>7} {'>100ms':>7} {'>300ms':>7}")
     for kind, rows in apart.items():
@@ -778,6 +795,7 @@ def main() -> None:
     m.add_argument("--limit", type=int)
     j = sub.add_parser("joins")
     j.add_argument("marks", help="folder of the trained model's marks for experiment 2's cached passages (tools/marks.py)")
+    j.add_argument("--tracked", help="the passages as the engine timed them, if not experiment 5's own file")
     c = sub.add_parser("results")
     c.add_argument("before", help="folder of results")
     c.add_argument("after", help="the same results with joins moved to marks")
@@ -786,7 +804,7 @@ def main() -> None:
     if args.command == "measure":
         measure(args.model, args.passages, args.cache, args.limit)
     elif args.command == "joins":
-        joins(args.marks)
+        joins(args.marks, args.tracked)
     elif args.command == "results":
         results(args.before, args.after, args.audio)
     elif args.command == "label":
