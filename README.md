@@ -177,7 +177,8 @@ other join is touched: at the rest the model only gives the engine's own times b
 3. **Align.** Each piece is fitted to the text around its place, free to start and stop at any
    word and to jump back to an earlier word.
 4. **Time.** Word edges next to a pause are moved to the edges of the silence. Other word starts
-   are taken from the model's letter marks, corrected for how late it marks each kind of sound.
+   are taken from the model's letter marks, corrected for how late it marks each kind of sound
+   (a qaf by 80 ms more: it is marked as it is let go, and begins as the mouth closes).
    The end of a word before a long pause is often marked late, in the pause or as the next
    word begins; such letters are recognised by being marked where nothing sounds, and are
    not held against the word. A silence is not always a pause: a doubled stop is held
@@ -455,7 +456,19 @@ Each number comes from a script under `experiments/`.
   at the median, over 50 ms for 1 in 200. The aligner is further from both: 20 ms at the
   median and over 50 ms for 1 in 6 at the 7,903 of those joins where no sound merges the
   two words. So there the model has learned the engine's labels and adds nothing, and it
-  will learn more only from more starts that the signal gives: the next thing to find.
+  will learn more only from more starts that the signal gives.
+
+  Looking for those found a fault in the engine itself. A word that begins with a stop,
+  read on after a vowel, begins as the mouth closes for it: the level falls by 18 dB or more
+  and comes back. Where that shows (for about one such word in five), a ta, a kaf or a fa is
+  put there by all three: the engine within 20 ms for 71 to 85%, the marks for 87 to 93%,
+  the aligner for 76 to 94%. A qaf was put by all three where it is let go, 95 ms later at
+  the median, and by none within 20 ms. The delays of the letter marks were measured against
+  the aligner, and the aligner starts a qaf there. The engine now starts one 80 ms sooner,
+  the median over 785 such words in the training passages, and the merge keeps the engine's
+  start for it: on the test reciters 70% of them are then within 20 ms of the closing and
+  all within 50 (`exp12.py joins`; 27 words, so the 70 is rough). Hani ar-Rifai's Quran has
+  1,375 such words; his results have not been made again with this.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
 
