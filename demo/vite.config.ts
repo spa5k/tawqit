@@ -4,8 +4,8 @@ import { join, resolve } from "node:path";
 import solid from "@solidjs/vite-plugin";
 import { defineConfig, type Plugin } from "vite";
 
-// Where `tawqit` writes one JSON file per recording.
-const RESULTS = resolve(import.meta.dirname, "../data/demo");
+// Where `tawqit` writes one JSON file per recording; TAWQIT_DEMO_DIR shows another folder of results.
+const RESULTS = resolve(import.meta.dirname, process.env.TAWQIT_DEMO_DIR ?? "../data/demo");
 const NAME = /^[\w.-]+$/;
 
 function json(res: ServerResponse, status: number, body: unknown) {
@@ -81,6 +81,23 @@ function results(): Plugin {
             // The engine writes a copy that seeks exactly; the original may not (see audio.py).
             const recording = await read(name);
             const path: string = recording.play ?? recording.audio;
+            if (/^https?:\/\//.test(path)) {
+              // A recording timed where it is published: passed on from there, ranges and all.
+              const upstream = await fetch(path, { headers: req.headers.range ? { Range: req.headers.range } : {} });
+              res.statusCode = upstream.status;
+              for (const h of ["content-range", "content-length", "accept-ranges", "content-type"]) {
+                const v = upstream.headers.get(h);
+                if (v) res.setHeader(h, v);
+              }
+              if (!upstream.body) return res.end();
+              const reader = upstream.body.getReader();
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (!res.write(value)) await new Promise((r) => res.once("drain", r));
+              }
+              return res.end();
+            }
             const size = (await fs.stat(path)).size;
             const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
             let start = 0;
