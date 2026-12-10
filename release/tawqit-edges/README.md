@@ -14,7 +14,8 @@ recording of the Quran, how strongly a word starts there and how strongly one en
 being told which words they are.
 
 The engine finds the words and the pauses. Where two words are read straight on, with no pause,
-the engine puts a third of its joins more than 20 ms out; this model's marks put nearly all of those it is sure of within 20 ms. It is
+the engine's join is often 20 to 50 ms out. Where that can be checked (a hiss, a closing of the
+mouth), this model's marks put 95% or more within 20 ms; at other joins it is not measured. It is
 [Cohere Transcribe 2.0 nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
 (450M parameters) trained further on recitation, all three of its outputs together: the reading,
 the rough placing of each word, and the word-start and word-end marks.
