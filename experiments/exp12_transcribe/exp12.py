@@ -56,6 +56,7 @@ LONGEST_S, SHORTEST_S = 28.0, 2.0  # the model takes 30 s at most in training
 BASMALA_ROW = "بسم الله الرحمن الرحيم"  # how experiment 10 writes a basmala no ayah holds
 MARKS = re.compile("[ً-ٰٟۖ-ۭـ࣓-ࣿ]")
 IN_SPEECH = 0.25  # what a start or end counts for where the signal does not give it
+ROOM_PROB, NOISE_PROB, NOISE_SNR_DB = 0.6, 0.6, (12.0, 30.0)  # with --rooms: how many clips are heard in a room, and over a noise this far under them
 BESIDE_PAUSE, BESIDE_SPEECH = 2, 5  # frames either side of an exact edge, and of another, not counted as "no edge here"
 # A word that begins with one of these straight after a vowel begins as the mouth closes for it: the level falls
 # 18 dB and more, stays down, and comes back. The engine and the phone-level aligner put a ta, a kaf or a fa
@@ -296,8 +297,10 @@ def edges(clip: dict, frames: int, other: float = IN_SPEECH) -> tuple[np.ndarray
 class Batches:
     """Item `step` is a whole batch of clips, made from the step's own random numbers."""
 
-    def __init__(self, folders: list[str], labels: str, model: str, steps: int, batch_seconds: float, seed: int, held_back: bool, other: float = IN_SPEECH):
+    def __init__(self, folders: list[str], labels: str, model: str, steps: int, batch_seconds: float, seed: int, held_back: bool, other: float = IN_SPEECH,
+                 rooms: str | None = None, min_range: float = 0.0):  # fmt: skip
         self.model, self.steps, self.batch_seconds, self.seed, self.other = model, steps, batch_seconds, seed, other
+        self.rooms, self.room_sound = rooms, None
         self.stretches = []
         for folder in map(Path, folders):
             passages = json.loads((folder / "passages.json").read_text(encoding="utf-8"))
@@ -305,6 +308,16 @@ class Batches:
             for p in passages:
                 p["waves"] = str(folder / "waves.bin")
             keep = [k for k in range(len(passages)) if (k % 25 == 0) == held_back]  # experiment 10 holds back the same ones
+            if min_range and not held_back:
+                # A recording with room sound in its pauses: the engine misses some of them, and each one missed
+                # would be taught as a place where nobody stopped.
+                sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the training's own Python has no tawqit
+                from tawqit.signal import envelope_db, levels
+
+                packed = np.memmap(folder / "waves.bin", dtype=np.int16, mode="r")
+                had = len(keep)
+                keep = [k for k in keep if words[k] and _range(packed, passages[k], envelope_db, levels) >= min_range]
+                print(f"{folder}: {had - len(keep)} of {had} passages left out, having under {min_range:.0f} dB from loud to quiet or no labels", flush=True)
             mine = stretches([passages[k] for k in keep], [words[k] for k in keep])
             print(f"{folder}: {len(mine)} stretches, {sum(s['seconds'] for s in mine) / 3600:.1f} h {'held back' if held_back else 'to learn from'}", flush=True)
             self.stretches += mine
@@ -335,6 +348,12 @@ class Batches:
             lo = s["p"]["at"] + int(round(c["a"] * RATE))
             hi = min(s["p"]["at"] + int(round(c["b"] * RATE)), s["p"]["at"] + s["p"]["samples"])
             c["wave"] = np.asarray(self.packed[path][lo:hi], dtype=np.float32) / 32767
+            if self.rooms:
+                if self.room_sound is None:
+                    held = np.load(self.rooms)
+                    self.room_sound, self.room_edges, self.room_odds = held["sound"], held["edges"], held["rings"] / held["rings"].sum()
+                k = int(rng.choice(len(self.room_odds), p=self.room_odds)) if rng.random() < ROOM_PROB else None
+                c["wave"] = spoiled(c["wave"], rng, None if k is None else self.room_sound[self.room_edges[k] : self.room_edges[k + 1]])
             labels = [ids for _, ids in self.processor._map_to_ctc_labels(" ".join(c["text"]), False)]
             if len(labels) != len(c["text"]) or not all(labels):
                 continue  # a word the timing output has no letters for
@@ -360,6 +379,30 @@ class Batches:
             "blank": self.blank, "seconds": total,
             "at_pause": [(c["starts"], c["start_at_pause"], c["ends"], c["end_at_pause"]) for c in clips],
         }  # fmt: skip
+
+
+def _range(packed, p: dict, envelope_db, levels) -> float:
+    lv = levels(envelope_db(np.asarray(packed[p["at"] : p["at"] + p["samples"]], dtype=np.float32) / 32767))
+    return lv.loud - lv.floor
+
+
+def spoiled(wave: np.ndarray, rng: np.random.Generator, room: np.ndarray | None) -> np.ndarray:
+    """A clip as a worse recording of the same reading: in a measured room, and over a steady noise.
+
+    The room's sound and the noise fill the pauses, as they do on most recordings of the best-known reciters,
+    while the labels stay those of the clean sound: when the reciter stopped, and when he began again.
+    """
+    if room is not None:
+        from scipy import signal
+
+        wave = signal.oaconvolve(wave, room)[: wave.shape[0]].astype(np.float32)
+    if rng.random() < NOISE_PROB:
+        spectrum = np.fft.rfft(rng.standard_normal(wave.shape[0]))
+        spectrum[1:] /= np.arange(1, spectrum.shape[0]) ** rng.uniform(0.0, 0.6)  # from white to pink
+        noise = np.fft.irfft(spectrum, wave.shape[0])
+        gain = np.sqrt(np.mean(wave**2) + 1e-9) / (np.sqrt(np.mean(noise**2)) * 10 ** (rng.uniform(*NOISE_SNR_DB) / 20))
+        wave = (wave + gain * noise).astype(np.float32)
+    return wave
 
 
 # ---------------------------------------------------------------------------------------------- the model
@@ -491,7 +534,7 @@ def train(args) -> None:
     schedule = torch.optim.lr_scheduler.LambdaLR(opt, rate)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    feed = loader(Batches(args.data, args.labels, args.model, args.steps, args.batch_seconds, args.seed, False, args.other), args.workers)
+    feed = loader(Batches(args.data, args.labels, args.model, args.steps, args.batch_seconds, args.seed, False, args.other, args.rooms, args.min_range), args.workers)
     held = loader(Batches(args.data, args.labels, args.model, args.valid_batches, args.batch_seconds, 7, True), 2)
     costs, table = check(model, held, device, args.edge_gain)
     print("step     0  held back: " + "  ".join(f"{k} {v:.4f}" for k, v in costs.items()) + "\n" + table, flush=True)
@@ -788,6 +831,8 @@ def main() -> None:
     r.add_argument("--placed", type=float, default=0.5, help="weight of the cost of placing words roughly")
     r.add_argument("--edges", type=float, default=10.0, help="weight of the cost of starts and ends")
     r.add_argument("--other", type=float, default=IN_SPEECH, help="what a start or end counts for where the signal does not give it; 0 leaves those out")
+    r.add_argument("--rooms", help="measured room responses (experiment 10's `rooms`): clips are heard in them, and over noise, with their labels kept")
+    r.add_argument("--min-range", type=float, default=0.0, help="leave out passages with under this many dB from loud to quiet: their pauses are not all found")
     r.add_argument("--freeze-decoder", action="store_true")
     r.add_argument("--valid-batches", type=int, default=16)
     r.add_argument("--log-every", type=int, default=25)
