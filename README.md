@@ -558,7 +558,7 @@ Each number comes from a script under `experiments/`.
   370. A further run left those eight out and had the quiet recordings heard in measured
   rooms and over noise, with the labels of the clean sound (`--min-range`, `--rooms`): 274.
   Better, and still behind the engine, to whose pauses it would add 11 at those joins and
-  some 130 inside ayahs that nothing vouches for. So the pauses stay the engine's, and the
+  about 100 inside ayahs that nothing vouches for. So the pauses stay the engine's, and the
   earlier run still makes the marks.
 - **Other riwayat, real noise, music, heavy echo.** Only Hafs was tested; noise and echo were
   synthetic, and with heavy echo word ends run 150–250 ms late.
