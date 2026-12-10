@@ -765,6 +765,80 @@ def joins(marks_dir: str, tracked_file: str | None = None) -> None:
         print(f"{kind:<26} {int(np.sum(v)):>5} of {len(v)}")
 
 
+def _peaks(x: np.ndarray) -> np.ndarray:
+    """The frames where a mark is over even odds and no frame within 30 ms is stronger."""
+    out: list[int] = []
+    for f in np.flatnonzero(x > 0):
+        if x[f] >= x[max(f - 3, 0) : f + 4].max() and (not out or f - out[-1] > 3):
+            out.append(int(f))
+    return np.array(out, dtype=int)
+
+
+def marked_rests(marks: np.ndarray) -> np.ndarray:
+    """The pauses a model's marks show by themselves, as rows of (from, to) in seconds: a word ends, and the
+    next thing marked is a word starting REST_S or more later."""
+    starts, ends = _peaks(marks[:, 0]), _peaks(marks[:, 1])
+    rows = []
+    for k, e in enumerate(ends):
+        later = starts[starts >= e - 2]
+        if later.size and later[0] - e >= REST_S / FRAME_S and (k + 1 == ends.shape[0] or ends[k + 1] > later[0]):
+            rows.append((e * FRAME_S, later[0] * FRAME_S))
+    return np.array(rows).reshape(-1, 2)
+
+
+def rests(marks_dirs: list[str]) -> None:
+    """Does a model hear the pauses? Experiment 2's passages are single ayahs' files set end to end, so the
+    reciter stopped at every join of two ayahs. For the engine and for each folder of marks: at how many of
+    those joins a pause is found, by reciter; how many pauses are found inside ayahs, and how many of those
+    where the two words meet in a held nasal sound, where there should be next to none."""
+    root = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(root / "experiments" / "exp02_align"))
+    import exp02
+    from tawqit.acoustic import FRAME_S as LETTER_S
+    from tawqit.text import FILLER
+    from tawqit.timing import hummed
+
+    exp02._init_eval("clean")
+    corpus = exp02._state["corpus"]
+    passages = json.loads(exp02.PASSAGES.read_text())
+    names = ["engine", *[Path(d).name for d in marks_dirs]]
+    tally: dict = {}
+    for index, p in enumerate(passages):
+        files = [Path(d) / f"{index:04d}.npy" for d in marks_dirs]
+        a = exp02._aligned_passage((index, p)) if all(f.exists() for f in files) else None
+        if a is None:
+            continue
+        al = a["aligned"]
+        starts, ends = exp02.METHODS["snapped"](a["wave"], al, corpus)
+        shown = [marked_rests(np.load(f).astype(np.float32)) for f in files]
+        mine = tally.setdefault(p["reciter"], {"range": [], **{n: {"between": [0, 0], "inside": 0, "nasal": [0, 0]} for n in names}})
+        mine["range"].append(a["range_db"])
+        for i in range(1, len(al.words)):
+            if al.words[i] == FILLER or al.words[i - 1] == FILLER:
+                continue
+            before, word = corpus.words[int(al.words[i - 1])], corpus.words[int(al.words[i])]
+            between, nasal = (before.surah, before.ayah) != (word.surah, word.ayah), hummed(before, word)
+            lo, hi = al.last[i - 1] * LETTER_S - 0.3, al.first[i] * LETTER_S + 0.3  # around the two words' nearest letters
+            found = [starts[i] - ends[i - 1] > 0.05, *[bool(((r[:, 0] < hi) & (r[:, 1] > lo) & (r[:, 0] > lo - 0.5) & (r[:, 1] < hi + 0.5)).any()) for r in shown]]
+            for name, f in zip(names, found):
+                t = mine[name]
+                if between:
+                    t["between"][0] += f
+                    t["between"][1] += 1
+                else:
+                    t["inside"] += f
+                    t["nasal"][0] += f and nasal
+                    t["nasal"][1] += nasal
+    order = sorted(tally, key=lambda r: -np.median(tally[r]["range"]))
+    print(f"{'':<28}" + "".join(f"{r[:13]:>15}" for r in order))
+    print(f"{'loud to quiet, dB':<28}" + "".join(f"{np.median(tally[r]['range']):>15.0f}" for r in order))
+    for title, cell in (("pause found between two ayahs", lambda t: f"{t['between'][0]} of {t['between'][1]}"), ("pauses found inside ayahs", lambda t: str(t["inside"])),
+                        ("of them at a held nasal", lambda t: f"{t['nasal'][0]} of {t['nasal'][1]}")):  # fmt: skip
+        print(f"\n{title}")
+        for name in names:
+            print(f"{name:<28}" + "".join(f"{cell(tally[r][name]):>15}" for r in order))
+
+
 def results(before_dir: str, after_dir: str, audio_dir: str) -> None:
     """The hiss check on whole recordings: each word that begins with a hiss straight after a voiced sound, in
     results as they were and with their joins on marks, against where the hiss begins in the recording.
@@ -847,6 +921,7 @@ def main() -> None:
     j.add_argument("marks", help="folder of the trained model's marks for experiment 2's cached passages (tools/marks.py)")
     j.add_argument("--tracked", help="the passages as the engine timed them, if not experiment 5's own file")
     c = sub.add_parser("results")
+    sub.add_parser("rests").add_argument("marks", nargs="+", help="folders of marks for experiment 2's cached passages, one model each")
     c.add_argument("before", help="folder of results")
     c.add_argument("after", help="the same results with joins moved to marks")
     c.add_argument("audio", help="folder of their recordings")
@@ -857,6 +932,8 @@ def main() -> None:
         joins(args.marks, args.tracked)
     elif args.command == "results":
         results(args.before, args.after, args.audio)
+    elif args.command == "rests":
+        rests(args.marks)
     elif args.command == "label":
         label(args.folders, args.engine, args.to, args.procs, args.closings)
     else:
