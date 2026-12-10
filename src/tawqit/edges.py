@@ -74,6 +74,9 @@ def joined(
         for k, a in enumerate(at):
             f = a + steps
             room = (f >= earliest + k * least) & (f <= latest - (at.shape[0] - 1 - k) * least)
+            w = i + k
+            if w + 1 < n and starts[w + 1] - ends[w] > TOUCHING_S:  # the word ends before the next begins: it keeps some length
+                room &= f <= int(round(ends[w] / MARK_S)) - least
             value = worth[np.clip(f, 0, frames - 1)] - FAR * np.abs(steps)
             value[steps == 0] = max(value[steps == 0][0], STAY)
             value = np.where(room, value, -np.inf)
