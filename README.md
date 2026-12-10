@@ -242,29 +242,39 @@ with no hint of which it is (`tools/reciter_modal.py`, then `tools/reciter_expor
 
 Against quran.com's own word timings for the same reciter (`tools/reference_qurancom.py`).
 quran.com plays other files of his recitation than QuranicAudio's, so those 114 were timed
-as well, and again every word was found:
+as well, and again every word was found. These are the timings as they stand since the
+engine learned to find the pauses of such recordings (made on one machine, engine, aligner
+and merge, in 28 minutes: `tools/reciter_local.sh`):
 
+- All 77,430 words, in all 6,236 ayahs. Unsure of 199 (0.26%). He went back and read again
+  in 574 places; before the pauses were found, 346 were seen. The phone-level aligner timed
+  all but 152 words. Six words are left under 30 ms long, and two start before the word
+  ahead of them has ended.
 - The two are far apart: a word's start by 0.7 s at the median, within 100 ms for 11% of
-  77,153 words and over 300 ms apart for 69%. In a short surah they are close (ad-Duha:
+  77,509 words and over 300 ms apart for 69%. In a short surah they are close (ad-Duha:
   0.17 s at the median). In a long one the gap wanders, in al-Baqarah from a second one way
   to 0.6 s the other.
 - The recordings can settle one thing: where sound stops before a silence. Read off the
-  loudness of each recording, the end of an ayah's last word is 105 ms from there at the
-  median as the engine has it (12% over 300 ms) and 521 ms as quran.com has it (61% over
-  300 ms). In the first quarter of a recording quran.com's are 159 ms off at the median;
-  after that they come about 0.7 s before the sound stops.
+  loudness of each recording, the end of an ayah's last word is 15 ms from there at the
+  median as the engine has it (5% over 300 ms) and 523 ms as quran.com has it (61% over
+  300 ms). In the first quarter of a recording quran.com's are 157 ms off at the median;
+  after that they come about 0.7 s before the sound stops. An ayah's first word starts
+  within 20 ms of where the sound comes back for 76%.
+- Those two figures were 105 ms (12% over 300 ms) and 56% while the engine missed pauses
+  on these recordings and the aligner had to find them. The check and the engine's new
+  test for a pause both read the loudness, so the gain is in part the engine agreeing
+  with its own kind of evidence. A pause is now found at 6,006 of the 6,124 joins of two
+  ayahs; it was 5,705.
 - This check is rougher than the one on the test passages: none of these recordings is
   quiet enough for that (18 dB from loud to quiet at the median, where 30 was asked).
   Decoded two ways, each file comes out the same length to 26 ms.
-- And one thing inside running speech: where a hiss begins. 2,939 words of these recordings
-  begin with one straight after a voiced sound, and for 63% of them the hiss is clear enough
-  to time. Their starts are within 20 ms of it for 62% as the engine alone has them, 92.5%
-  with the phone-level aligner, and 98% moved to the second model's marks
-  (`exp12.py results`), which is how the timings now stand. With them 6,300 starts at a
-  closing of the mouth were moved to the marks, which these recordings are too full of echo
-  to check: by 10 to 30 ms at the median, and by over 50 ms for one in six, where the mark
-  nearly always sides with the engine's own start against the aligner's (for a qaf with
-  neither: it is 70 ms before the engine's, at the closing). Every other time is as it was.
+- And one thing inside running speech: where a hiss begins. 2,766 words of these recordings
+  begin with one straight after a voiced sound, and for 64% of them the hiss is clear enough
+  to time. Their starts are within 20 ms of it for 98.5% (`exp12.py results`), being on the
+  second model's marks. On an earlier run, with 2,939 such words, it was 62% as the engine
+  alone had them and 92.5% with the phone-level aligner. The marks also hold the starts at
+  a closing of the mouth, which these recordings are too full of echo to check: 5,872
+  starts of the two kinds were moved to a mark in all.
 - Why quran.com's times drift from these files is not known here. They may have been made
   on another copy of the audio.
 - quran.com begins each word where the one before ended, silence included, and has no
@@ -562,8 +572,9 @@ plays that. Anyone using the timings with the original files needs to check this
 - `tools/fetch_data.py` — downloads what `data/` needs.
 - `tools/refine.py`, `tools/mfa_modal.py`, `tools/mfa_local.py` — the optional finer timing.
 - `tools/marks.py` — the second model's marks for a recording; needs torch and transformers.
-- `tools/reciter_modal.py`, `tools/reciter_export.py` — a reciter's whole Quran, timed on rented
-  machines and written out as one file of ayah and word times.
+- `tools/reciter_modal.py`, `tools/reciter_local.sh`, `tools/reciter_export.py` — a reciter's
+  whole Quran, timed on rented machines or on one's own, and written out as one file of
+  ayah and word times.
 - `tools/reference_qurancom.py` — quran.com's timings for a reciter, set beside the engine's.
 - `data/` — not in the repository.
 
