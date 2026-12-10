@@ -8,9 +8,9 @@ import numpy as np
 
 from .acoustic import FRAME_S
 from .align import Aligned
-from .audio import SAMPLE_RATE
-from .signal import sounding
-from .text import FILLER, Corpus
+from .letters import SHADDA, _key, letters
+from .signal import still
+from .text import FILLER, Corpus, Word
 
 SUN_LETTERS = "تثدذرزسشصضطظلن"
 # A stop begins when the mouth closes for it, and is heard when it is let go. The delays of the
@@ -45,13 +45,60 @@ def spikes(wave: np.ndarray, aligned: Aligned, corpus: Corpus | None = None) -> 
 
 def pauses(
     wave: np.ndarray, *, min_gap_s: float = 0.15, min_run_s: float = 0.06, **detector
-) -> tuple[np.ndarray, np.ndarray] | None:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """When each silence begins and when it ends, counting the stretch before the first sound
-    and the one after the last. None if nothing sounds at all."""
-    runs = sounding(wave, min_gap_s=min_gap_s, min_run_s=min_run_s, **detector)
-    if not runs:
+    and the one after the last, and which of them are faint. None if nothing sounds at all.
+
+    A faint one is a stretch where nothing was found silent but the level lies at the
+    background's (signal.rests): a pause on a recording with room sound or echo in its
+    pauses, or a sound held softly.
+    """
+    quiet = still(wave, min_gap_s=min_gap_s, min_run_s=min_run_s, **detector)
+    if not quiet:
         return None
-    return np.array([0.0] + [b for _, b in runs]), np.array([a for a, _ in runs] + [wave.shape[0] / SAMPLE_RATE])
+    return np.array([q[0] for q in quiet]), np.array([q[1] for q in quiet]), np.array([q[2] for q in quiet])
+
+
+_STOPS = set("ۖۗۚۛۜۘۙ")  # written where a reader may stop
+_OPEN_TANWEEN = set("ࣰࣱࣲۭۢ")  # a tanween written as one that is not said plainly, and the small meem of one turned to meem
+_TANWEEN = set("ًٌٍ") | _OPEN_TANWEEN
+_OWN_SOUND = set("َُِْۡ") | _TANWEEN  # a vowel, or the sign that a letter has none and is said plainly
+
+
+def _held(letter: str, after: str | None) -> bool:
+    """Whether `letter` is a nasal sound that is held, `after` being the letter that follows it.
+
+    The script shows it. A doubled noon or meem is held. A noon or a meem that is hidden in the
+    letter after it, or merged into it, is written bare, with neither a vowel nor the sign of
+    having none; a tanween so treated is written with its two strokes apart. Only before a lam
+    or a ra is a noon lost with no nasal sound.
+    """
+    nasal = _key(letter) in "نم"
+    if nasal and SHADDA in letter:
+        return True
+    marks = set(letter)
+    if marks & _OPEN_TANWEEN or (nasal and not marks & _OWN_SOUND and after is not None):
+        return after is None or _key(after) not in "لر"
+    return False
+
+
+def hummed(before: Word, word: Word) -> bool:
+    """Whether a nasal sound is held where `before` is read on into `word`, the next word of its ayah:
+    in one of the two letters either side of the join.
+
+    Such a sound is held for two counts, softly, and on a recording with room sound in its
+    pauses it is no louder than they are. Not where the text marks a place to stop: there a
+    reader mostly stops, and holds no nasal.
+    """
+    if (before.surah, before.ayah) != (word.surah, word.ayah) or word.index != before.index + 1 or _STOPS & set(before.text):
+        return False
+    last, first = letters(before.text), letters(word.text)
+    if len(last) > 1 and _TANWEEN & set(last[-2]) and _key(last[-1]) in "اي":
+        last = last[:-1]  # a letter written after a tanween and not said
+    if not last or not first:
+        return False
+    near = [*last[-2:], *first[:3]]
+    return any(_held(u, after) for u, after in zip(near[: len(last[-2:]) + 2], [*near[1:], None]))
 
 
 def late(
@@ -69,7 +116,7 @@ def late(
     that silence began is late with it. With time after it, a silence inside a word is a
     stop held closed, as in "shi'tum", and its letters are where they are marked.
     """
-    quiet_from, quiet_to = quiet
+    quiet_from, quiet_to = quiet[:2]
     then = np.concatenate([aligned.first[1:] * FRAME_S, quiet_to[-1:]])  # when the next word is first marked
     count = np.zeros(aligned.first.shape[0], dtype=np.int64)
     since = np.full(aligned.first.shape[0], np.inf)
@@ -115,6 +162,9 @@ def snapped(
     word would be left no time at all: the time from there to the next word's second
     letter is then shared out by their letters.
 
+    Nor is a faint silence (see `pauses`) a pause where the words meet in a held nasal
+    sound (`hummed`): the level alone cannot tell that sound from a room's, and the text can.
+
     `quiet` is the silences, for a caller that has found them already (`pauses`), and
     `closures=False` takes every silence for a pause, as a way of measuring the difference.
     """
@@ -127,7 +177,11 @@ def snapped(
     quiet = quiet or pauses(wave, min_gap_s=min_gap_s, min_run_s=min_run_s, **detector)
     if quiet is None:
         return starts, ends
-    quiet_from, quiet_to = quiet
+    quiet_from, quiet_to = quiet[:2]
+    faint = quiet[2] if len(quiet) > 2 else np.zeros(quiet_from.shape[0], dtype=bool)
+    hum = np.zeros(max(n - 1, 0), dtype=bool)
+    if corpus is not None and faint.any():
+        hum = np.array([a != FILLER and b != FILLER and hummed(corpus.words[int(a)], corpus.words[int(b)]) for a, b in zip(aligned.words[:-1], aligned.words[1:])], dtype=bool)  # fmt: skip
     # A silence ending the word starts no earlier than this: after its next-to-last letter,
     # or with the silence its last letters were marked in, if they were marked late.
     behind, since = late(aligned, quiet, slack_s=slack_s, room_s=room_s)
@@ -142,10 +196,12 @@ def snapped(
     # marks it sits most squarely between.
     last_s, next_s = (aligned.last[:-1] + 1) * FRAME_S, aligned.first[1:] * FRAME_S
     taken = np.zeros(max(n - 1, 0), dtype=bool)
-    for q0, q1 in zip(quiet_from, quiet_to):
+    for q0, q1, soft in zip(quiet_from, quiet_to, faint):
         fits = (after[:-1] <= q0) & (before[1:] >= q1)
         if closures:
             fits &= (said[:-1] < q1) & (begun[1:] > q0)
+        if soft:
+            fits &= ~hum
         fits = np.flatnonzero(fits)
         if fits.size == 0:
             continue

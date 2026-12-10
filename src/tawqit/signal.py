@@ -83,6 +83,65 @@ def speech_runs(env: np.ndarray, lv: Levels, *, min_gap_s: float = 0.25) -> list
     return runs
 
 
+REST_UNDER_DB = 12.0  # how far under ordinary speech the level must be to pass for the background's
+REST_FLOOR_DB = 2.0  # and how near the floor itself it must come,
+REST_HOLD_S = 0.1  # for this long on end
+
+
+def rests(wave: np.ndarray, *, min_gap_s: float = 0.15) -> list[tuple[float, float]]:
+    """Stretches of `min_gap_s` or more with the level at the background's, in seconds.
+
+    This is the plain loudness, where `activity` weighs each band against that band's own
+    quietest moments. On a recording whose pauses hold room sound or echo not far under
+    the voice, those moments come while the reciter is reading (a band is emptier between
+    two overtones of a held vowel than it ever is in a pause), every pause then reads as
+    sound to `activity`, and only the level shows it.
+
+    A stretch counts if the level stays under the one beneath which there is no voice, and
+    REST_UNDER_DB under ordinary speech, and for REST_HOLD_S on end comes within
+    REST_FLOOR_DB of the floor. Under steady noise the first two leave nothing, and
+    `activity` is the better judge there. A sound held softly, a nasal above all, can sink
+    as low as a room's, which is why these are kept apart from the silences (`still`).
+
+    Experiment 2's passages are single ayahs' files set end to end, so there is a pause at
+    each join of two ayahs. On its four reciters with under 20 dB from loud to quiet a
+    pause is found at 285 of those 444 joins without these, and at 370 with them. Looser
+    settings find some 30 more, and take soft sounds for pauses as well: the start of a
+    seen, on a recording that has lost its upper bands, sooner than anything.
+    """
+    env = envelope_db(wave)
+    lv = levels(env)
+    at = np.zeros(env.shape[0] + 1, dtype=np.int64)
+    for a, b in _runs(env < lv.floor + REST_FLOOR_DB, REST_HOLD_S):
+        at[a + 1 : b + 1] = 1
+    at = np.cumsum(at)
+    near = env < min(float(_quiet(lv.loud, lv.floor)), lv.loud - REST_UNDER_DB)
+    seconds = wave.shape[0] / SAMPLE_RATE
+    return [(a * HOP_S, min(b * HOP_S, seconds)) for a, b in _runs(near, min_gap_s) if at[b] > at[a]]
+
+
+def still(wave: np.ndarray, *, min_gap_s: float = 0.15, min_run_s: float = 0.06, **detector) -> list[tuple[float, float, bool]]:
+    """Every stretch of `min_gap_s` or more in which nothing sounds, in order, as (from, to, faint), in seconds.
+
+    The first is the stretch before the first sound and the last the one after the last
+    sound, either of which may be empty. A faint one is a stretch `sounding` took for sound
+    all through, with the level at the background's (`rests`). Empty if nothing sounds at all.
+    """
+    runs = sounding(wave, min_gap_s=min_gap_s, min_run_s=min_run_s, **detector)
+    if not runs:
+        return []
+    quiet = [(a, b, False) for a, b in zip([0.0] + [b for _, b in runs], [a for a, _ in runs] + [wave.shape[0] / SAMPLE_RATE])]
+    faint = [(a, b, True) for a, b in rests(wave, min_gap_s=min_gap_s) if not any(a < q1 and q0 < b for q0, q1, _ in quiet)]
+    return sorted(quiet + faint)
+
+
+def _runs(mask: np.ndarray, min_s: float) -> list[tuple[int, int]]:
+    """The runs of `mask` that last `min_s` or more, in frames of HOP_S."""
+    padded = np.concatenate([[False], mask, [False]])
+    turns = np.flatnonzero(padded[1:] != padded[:-1])
+    return [(int(a), int(b)) for a, b in zip(turns[::2], turns[1::2]) if (b - a) * HOP_S >= min_s]
+
+
 BAND_HOP_S = 0.01
 _DB = 10 / np.log(10)  # log power to dB
 

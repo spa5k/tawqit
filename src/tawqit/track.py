@@ -20,7 +20,7 @@ from .acoustic import BLANK, FRAME_S, SILENT, Acoustic
 from .align import Aligned, align, token_count
 from .audio import SAMPLE_RATE
 from .locate import Located, Location, Locator
-from .signal import sounding
+from .signal import still
 from .text import FILLER, Corpus
 from .timing import late, pauses, snapped
 
@@ -92,8 +92,7 @@ def _cuts(wave: np.ndarray, letter_frames: np.ndarray) -> list[tuple[float, floa
     nothing could place, and the word was lost.
     """
     total = wave.shape[0] / SAMPLE_RATE
-    runs = sounding(wave, min_gap_s=0.2, min_run_s=0.06)
-    quiet = [(a[1] + b[0]) / 2 for a, b in zip(runs, runs[1:])]  # the middle of each silence
+    quiet = [(a + b) / 2 for a, b, _ in still(wave, min_gap_s=0.2, min_run_s=0.06)[1:-1]]  # the middle of each silence
     letter_s = letter_frames * FRAME_S
     cuts = [0.0]
     while total - cuts[-1] > PIECE_S + MIN_PIECE_S:

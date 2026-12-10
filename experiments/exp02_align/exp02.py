@@ -15,6 +15,10 @@ only in special cases. One is used here: a word whose first sound is a hissing c
 (seen, sheen or sad) after a word that ends in a voiced sound. The hiss begins abruptly and
 is easy to find in the upper part of the spectrum.
 
+The edges are a truth only on recordings whose background is far under the voice. One thing
+is known on every recording: the files being single ayahs, the reciter stopped between each
+two. So for each reciter the report counts at how many joins of two ayahs a pause was found.
+
     uv run python -I experiments/exp02_align/exp02.py prepare      (once for each acoustic model)
     uv run python -I experiments/exp02_align/exp02.py evaluate [condition] [method ...]
     uv run python -I experiments/exp02_align/exp02.py tracker [condition]
@@ -284,6 +288,8 @@ def _errors(job: tuple[int, dict]) -> dict | None:
         for i, row in pause_pairs:
             errors["pause_end"].append(_outside(ends[i], row[0], row[1]))
             errors["pause_start"].append(_outside(starts[i + 1], row[2], row[3]))
+        ayah_of = [None if w == FILLER else (corpus.words[int(w)].surah, corpus.words[int(w)].ayah) for w in words]
+        errors["between"] = [bool(starts[i] - ends[i - 1] > 0.05) for i in range(1, len(words)) if ayah_of[i] and ayah_of[i - 1] and ayah_of[i] != ayah_of[i - 1]]
         errors["hiss_start"] = [float(starts[i] - t) for i, t in hisses if starts[i] == ends[i - 1]]
         errors["hiss_start_held_out"] = errors["hiss_start"] if passage["reciter"] in HELD_OUT else []
         out["methods"][name] = errors
@@ -341,6 +347,15 @@ def evaluate(condition: str, only: list[str]) -> None:
             pool = aligned if kind.startswith("hiss") else kept  # a hiss can be found on any recording
             e = np.array([x for r in pool for x in r["methods"][name][kind]])
             print(_row(name, e))
+    print("\n== joins of two ayahs at which a pause was found (the files are single ayahs, so there is one at each), by reciter")
+    reciters = sorted({r["reciter"] for r in aligned}, key=lambda x: -np.median([r["range_db"] for r in aligned if r["reciter"] == x]))
+    print(f"{'':<34} " + " ".join(f"{x[:14]:>14}" for x in reciters))
+    print(f"{'loud to quiet, dB':<34} " + " ".join(f"{np.median([r['range_db'] for r in aligned if r['reciter'] == x]):>14.0f}" for x in reciters))
+    for name in names:
+        if name == "spikes":
+            continue  # it leaves a gap after every word
+        cells = [[f for r in aligned if r["reciter"] == x for f in r["methods"][name]["between"]] for x in reciters]
+        print(f"{name:<34} " + " ".join(f"{f'{sum(c)} of {len(c)}':>14}" for c in cells))
     if len(names) == 1:
         name = names[0]
         print(f"\n== {name}, word start with no pause before it, by reciter\n{header}")

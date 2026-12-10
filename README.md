@@ -186,6 +186,10 @@ other join is touched: at the rest the model only gives the engine's own times b
    closed for a quarter of a second and more ("rabbi", "hatta"). A silence with letters of
    one word marked on both sides of it is taken for that, and parts no words; in the test
    passages that is one silence in nine of those beside a word boundary.
+   Where a recording's pauses hold the room's sound or its echo, not far under the voice,
+   nothing in it reads as silent. There a stretch is a pause if the loudness itself sinks to
+   the background's and stays there (`signal.rests`), except where the text has the two
+   words meet in a held nasal sound, which on such a recording is no louder than the room.
 
 ## Measured so far
 
@@ -196,8 +200,17 @@ On 238 passages from 8 reciters no model here was trained on, each given with no
 
 - 99.96% of words found (10,955 of 10,959), none placed in the wrong passage.
 - Ayah starts and ends, and word edges at a mid-ayah pause, within 20 ms of where the sound
-  starts or stops for 87–94% of edges on clean audio (81–88% with 10 dB background noise).
+  starts or stops for 87–95% of edges on clean audio (81–88% with 10 dB background noise).
   Truth here is read from the signal, on the 55 passages quiet enough to allow it.
+- Whether a pause is found at all can be asked of every recording: the passages are single
+  ayahs' files set end to end, so the reciter stopped at each join of two ayahs. On the four
+  recordings with 23 dB or more from loud to quiet a pause is found at all 414 joins. On
+  the four with under 20 dB, at 370 of 444. Until the loudness was asked as well (step 4
+  above) it was 285, and 29 of 98 on the worst of them: half the test reciters had been
+  losing pauses, and no figure here showed it, the edges being scored on quiet recordings
+  only. With the pauses, 14 more places are reported in those passages where a reciter
+  went back and read again. In one surah looked at closely (Ya-Sin, of the recordings
+  below) there are five: each had been a single word three or four seconds long.
 - Words spoken with no pause before them: 15 ms median error with the engine alone and
   8 ms with the finer timing (64% and 83% within 20 ms), checked only on words that begin
   with a hissing sound. With those starts moved to a second model's marks, 5 ms (95%); that
@@ -264,24 +277,30 @@ its times are whole steps of 40 ms). The same reciter's 114 files from mp3quran,
 ones that set timed, went through the engine alone, with no phone-level aligner
 (`experiments/exp12_transcribe/versus.py`):
 
-- Every word found again, none in another surah. The two sets put a word's start 20 ms
-  apart at the median, within 100 ms for 98%.
-- Where a hiss begins (1,737 words both sides lead to the same hiss): this engine's start is
-  within 20 ms for 62%, and for 98% on the second model's marks; theirs for 13%, 64 ms late
+- Every word found again, none in another surah. The two sets put a word's start 23 ms
+  apart at the median, within 100 ms for 97%.
+- Where a hiss begins (1,676 words both sides lead to the same hiss): this engine's start is
+  within 20 ms for 62%, and for 97% on the second model's marks; theirs for 13%, 64 ms late
   at the median. That set takes the letter's mark as it comes, and this engine takes off
   the mark's usual delay.
-- Ayah starts, against where the sound comes back: level. 36% within 20 ms here and 35%
-  there; within 50 ms, 62% here and 74% there.
-- Ayah ends, against where the sound stops: both far out, 340 ms late at the median here
-  and 415 ms there. Neither sees most of this reciter's pauses. He breathes in as his voice
-  stops, the engine's detector hears the breath as sound (in Ya-Sin it finds 18 silences
-  where a plain threshold on loudness finds 176), and the ayah's last word runs on to the
-  next ayah. With the phone-level aligner the engine's ends were 105 ms out on quran.com's
-  files, as above; without it they are no better than that set's. A trial that also counts a
-  stretch at the background's level as a pause puts 84% of ayah ends within 20 ms on five
-  surahs, but against that same threshold, which proves nothing; it does find a pause at 83%
-  of the 459 places where the aligner had found one the engine missed, and its starts there
-  are within 50 ms of the aligner's for 82%. That is the next thing to make sound.
+- Ayah starts and ends, against where the sound comes back and where it stops. As that
+  comparison was first run, the two were level at starts (36% within 20 ms here, 35% there)
+  and both far out at ends, 340 ms late at the median here and 415 ms there: the engine
+  found a pause at 1,270 of the 6,124 joins of two ayahs, and elsewhere an ayah's last word
+  ran on to the next ayah. The cause was in how silence was looked for (see *Time* above,
+  and the count of pauses among the test passages), not in this reciter: his pauses hold
+  the room's sound 17 dB under his voice, and to the engine nothing in them was silent.
+- With the loudness asked as well: a pause at 4,622 of those joins. Ayah ends within 20 ms
+  for 51%, 20 ms late at the median, 12% over 300 ms (theirs: 0.4%, 410 ms, 86%). Ayah
+  starts within 20 ms for 73% (theirs 35%). This check reads the loudness, as the new test
+  does, so it is the engine agreeing with its own kind of evidence; the other set's figures
+  are the same either way.
+- The pauses also bring out second readings. The engine now reports 574 places where he
+  went back and read again, against 347; of the 247 new ones, 91% come after a pause (0.4 s
+  at the median), most are the word he stopped on or the one before it, and the two
+  readings are about as long as each other. Before, such a pair was one word two to four
+  seconds long. Every one of the 77,430 words is still found; the words the engine is
+  unsure of went from 169 to 227.
 
 The page shows both for these recordings. A switch puts quran.com's timings beside the
 engine's: in the text the word quran.com has sounding is underlined as the engine's is
@@ -311,6 +330,17 @@ Each number comes from a script under `experiments/`.
 - **Accuracy against human labels.** There are none yet. A second aligner of a different kind
   disagrees with this one by more than 300 ms on 7–9% of unpaused word starts, mostly where a
   nasal sound merges two words, and nothing here can say which is right.
+- **Pauses on a recording with a loud background.** Under 20 dB from loud to quiet, one
+  pause in six between two ayahs is still not found (74 of 444 in the test passages; a few
+  of those files may simply be cut too close to leave one). Inside an ayah nothing says
+  how many are missed, or taken for pauses when they are not: the phone-level aligner is no
+  judge, since it misses pauses the text itself marks a stop at. What can be said is that
+  a looser test finds some 30 more of the 74, and that what it adds besides includes soft
+  sounds: a held nasal, the faint start of a seen.
+  Loudness cannot part those from a room's sound, and neither can how periodic the sound
+  is, the room being full of the voice's own echo. A model that hears the difference
+  would have to be taught it; the second model here was taught the engine's pauses and
+  finds no more than the engine did.
 - **Letter timing.** Measured only where a hissing letter follows a voiced one. Where two
   like sounds meet (a vowel into a nasal, say) nothing here can check it.
 - **Tajweed.** The colours are the rules the text calls for. Held lengths are measured, but

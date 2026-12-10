@@ -8,7 +8,7 @@ import numpy as np
 import onnxruntime as ort
 
 from .audio import SAMPLE_RATE, fbank
-from .signal import sounding
+from .signal import still
 
 FRAME_S = 0.04  # 10 ms feature shift, subsampled by 4
 BLANK = 0
@@ -101,8 +101,7 @@ class Acoustic:
         if wave.shape[0] <= window * samples_per_frame:
             return self.log_probs(wave)
         last = -(-wave.shape[0] // samples_per_frame)  # frames in the recording
-        runs = sounding(wave, min_gap_s=REST_S, min_run_s=0.06)
-        rests = [int((a[1] + b[0]) / 2 / FRAME_S) for a, b in zip(runs, runs[1:])]
+        rests = [int((a + b) / 2 / FRAME_S) for a, b, _ in still(wave, min_gap_s=REST_S, min_run_s=0.06)[1:-1]]
         rests = [r for r in rests if last - r >= least]
         cuts = [0]
         while cuts[-1] < last:
