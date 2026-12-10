@@ -22,6 +22,13 @@ are not held against the model at all.
     # a trained model's word edges on experiment 11's passages, against the signal and beside the engine's
     python experiments/exp12_transcribe/exp12.py measure RUN_DIR/model data/exp11/passages.json data/exp02/cache
 
+    # the engine's own joins against the trained model's marks (tools/marks.py makes them, here for
+    # data/exp02/cache/*.npz), on experiment 5's passages; the project's own python
+    TAWQIT_MODEL=data/vendor/tawqit-small uv run python -I experiments/exp12_transcribe/exp12.py joins MARKS_FOLDER
+
+    # the same check on whole recordings: results as they were, and with joins on marks (tools/refine.py marks)
+    uv run python -I experiments/exp12_transcribe/exp12.py results BEFORE_FOLDER AFTER_FOLDER AUDIO_FOLDER
+
 `probe`, `train` and `measure` need torch, torchaudio and transformers from its main branch, not
 the project's environment. DATA_FOLDER is one made by experiment 10's `train.py pack`.
 
@@ -528,6 +535,122 @@ def measure(model_dir: str, passages_path: str, cache: str, limit: int | None) -
                       f"{(a <= 0.02).mean():>7.1%} {(a <= 0.05).mean():>7.1%} {(a <= 0.1).mean():>7.1%} {(a > 0.3).mean():>7.1%}")  # fmt: skip
 
 
+def joins(marks_dir: str) -> None:
+    """Experiment 5's check of words read on with no pause, with joins moved to the trained model's marks.
+
+    The engine keeps the words and the pauses, and the model only says where, near a join the engine found, a
+    word starts (tawqit.edges). First the joins the signal can judge, a word beginning with a hiss: for the
+    engine, for the phone-level refinement, and for each with those joins moved. Then every other join, where
+    nothing can judge: how far the marks, the engine and the refinement lie from one another.
+    """
+    import copy
+
+    root = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(root / "experiments" / "exp02_align"), str(root / "experiments" / "exp05_refine")]
+    import exp02
+    import exp05
+    from tawqit import edges, refine
+    from tawqit.letters import Tajweed
+    from tawqit.signal import activity
+
+    tracked = json.loads((exp05.OUT / "tracked.json").read_text(encoding="utf-8"))
+    aligned = json.loads((exp05.OUT / "mfa.json").read_text(encoding="utf-8"))["files"]
+    tajweed = Tajweed(exp02.DATA / "vendor" / "quran-tajweed")
+    names = ["engine alone", "engine, joins on marks", "phone-level refinement", "refinement, joins on marks"]
+    errors, asked = {name: [] for name in names}, 0
+    pairs = ("marks from engine", "refinement from engine", "marks from refinement")
+    apart = {kind: {pair: [] for pair in pairs} for kind in ("a sound merged or hidden", "any other")}
+    faint = {"hiss": [], "a sound merged or hidden": [], "any other": []}
+    for index, entry in tracked.items():
+        before = entry["words"]
+        for w in before:
+            w["rules"] = tajweed.rules(w["surah"], w["ayah"], w["word"], w["text"]) if w["word"] else []
+        clean = np.load(exp02.CACHE / f"{int(index):04d}.npz")["wave"].astype(np.float32) / 32767
+        marks = np.load(Path(marks_dir) / f"{int(index):04d}.npy").astype(np.float32)[:, 0]
+        after = copy.deepcopy(before)
+        refine.merge(after, entry["groups"], aligned, activity(clean))
+        versions = [before, copy.deepcopy(before), after, copy.deepcopy(after)]
+        edges.mark(versions[1], marks)
+        edges.mark(versions[3], marks)
+        starts, ends = np.array([w["start"] for w in before]), np.array([w["end"] for w in before])
+        touching = np.concatenate([[False], starts[1:] - ends[:-1] <= edges.TOUCHING_S])
+        everywhere = edges.joined(starts, ends, marks, touching)[0]  # every join moved, to see what the marks say there
+        ratio = exp02.hiss(clean)
+        for i in np.flatnonzero(touching):
+            b, a = before[i], after[i]
+            if not b["word"] or not before[i - 1]["word"]:
+                continue
+            at = int(round(starts[i] / edges.MARK_S))
+            strongest = float(marks[max(at - 15, 0) : at + 16].max())
+            if edges.shown(before[i - 1], b):
+                faint["hiss"].append(strongest < 0)
+                if not a.get("fine"):
+                    continue
+                asked += 1
+                for name, version in zip(names, versions):
+                    onset = exp02.hiss_onset(ratio, version[i]["start"])
+                    if onset is not None:
+                        errors[name].append(version[i]["start"] - onset)
+                continue
+            merging = (before[i - 1]["rules"] or [None])[-1] in refine.MERGING or (b["rules"] or [None])[0] in refine.MERGING
+            kind = "a sound merged or hidden" if merging else "any other"
+            faint[kind].append(strongest < 0)
+            if a.get("fine"):
+                for pair, d in zip(pairs, (everywhere[i] - starts[i], a["start"] - starts[i], everywhere[i] - a["start"])):
+                    apart[kind][pair].append(d)
+    print("== word start with no pause before it, hissing first sound; error in ms")
+    print(f"{'':<26} {'asked':>6} {'found':>8} {'bias':>7} {'median':>7} {'p90':>7} {'<=20ms':>7} {'<=50ms':>7}")
+    for name in names:
+        print(exp05._row(name, errors[name], asked))
+    print("\n== every other join: how far apart the three put it, in ms")
+    print(f"{'':<50} {'n':>6} {'bias':>6} {'median':>7} {'p90':>6} {'>50ms':>7} {'>100ms':>7} {'>300ms':>7}")
+    for kind, rows in apart.items():
+        for pair, d in rows.items():
+            d = np.array(d) * 1000
+            a = np.abs(d)
+            print(f"{kind + ': ' + pair:<50} {d.size:>6} {np.median(d):>+6.0f} {np.median(a):>7.0f} {np.percentile(a, 90):>6.0f} "
+                  f"{(a > 50).mean():>7.1%} {(a > 100).mean():>7.1%} {(a > 300).mean():>7.1%}")  # fmt: skip
+    print("\n== joins with no mark at better than even odds within 0.15 s of where the engine put them")
+    for kind, v in faint.items():
+        print(f"{kind:<26} {int(np.sum(v)):>5} of {len(v)}")
+
+
+def results(before_dir: str, after_dir: str, audio_dir: str) -> None:
+    """The hiss check on whole recordings: each word that begins with a hiss straight after a voiced sound, in
+    results as they were and with their joins on marks, against where the hiss begins in the recording.
+    AUDIO_FOLDER holds each result's recording under the result's file name (002.json: 002.mp3)."""
+    root = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(root / "experiments" / "exp02_align"), str(root / "experiments" / "exp05_refine")]
+    import exp02
+    import exp05
+    from tawqit import edges
+    from tawqit.audio import decode
+
+    names = ["engine alone", "as they were", "joins on marks"]
+    errors, asked, moved = {name: [] for name in names}, 0, []
+    for path in sorted(Path(before_dir).glob("[0-9]*.json")):
+        before = json.loads(path.read_text(encoding="utf-8"))["words"]
+        after = json.loads((Path(after_dir) / path.name).read_text(encoding="utf-8"))["words"]
+        wave = decode(str(next(Path(audio_dir).glob(f"{path.stem}.*"))))
+        for i in range(1, len(before)):
+            a, b = before[i - 1], before[i]
+            if "coarse" not in a or "coarse" not in b or b["coarse"][0] - a["coarse"][1] > edges.TOUCHING_S or not edges.shown(a, b):
+                continue
+            asked += 1
+            moved.append(after[i]["start"] - b["start"])
+            for name, t in zip(names, (b["coarse"][0], b["start"], after[i]["start"])):
+                lo = max(t - 0.4, 0.0)  # the hiss is looked for within a quarter of a second of the time judged
+                onset = exp02.hiss_onset(exp02.hiss(wave[int(lo * RATE) : int((t + 0.4) * RATE)]), t - lo)
+                if onset is not None:
+                    errors[name].append(t - lo - onset)
+    m = np.abs(np.array(moved))
+    print(f"{asked} joins; moved by the marks: {(m > 0).mean():.1%}, those by {np.median(m[m > 0]) * 1000:.0f} ms at the median, "
+          f"over 50 ms {(m > 0.05).mean():.1%} of all, over 100 ms {(m > 0.1).mean():.1%}")  # fmt: skip
+    print(f"{'':<26} {'asked':>6} {'found':>8} {'bias':>7} {'median':>7} {'p90':>7} {'<=20ms':>7} {'<=50ms':>7}")
+    for name in names:
+        print(exp05._row(name, errors[name], asked))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -565,9 +688,19 @@ def main() -> None:
     m.add_argument("passages", help="experiment 11's passages.json")
     m.add_argument("cache", help="experiment 2's cache of the passages' sound")
     m.add_argument("--limit", type=int)
+    j = sub.add_parser("joins")
+    j.add_argument("marks", help="folder of the trained model's marks for experiment 2's cached passages (tools/marks.py)")
+    c = sub.add_parser("results")
+    c.add_argument("before", help="folder of results")
+    c.add_argument("after", help="the same results with joins moved to marks")
+    c.add_argument("audio", help="folder of their recordings")
     args = parser.parse_args()
     if args.command == "measure":
         measure(args.model, args.passages, args.cache, args.limit)
+    elif args.command == "joins":
+        joins(args.marks)
+    elif args.command == "results":
+        results(args.before, args.after, args.audio)
     elif args.command == "label":
         label(args.folders, args.engine, args.to, args.procs)
     else:

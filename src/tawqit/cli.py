@@ -13,6 +13,10 @@ pause share, such as a noon merged into the next word's first letter (see joins.
 
 Each recording becomes one JSON file that the demo page (demo/) reads and reloads by itself.
 
+`--marks FOLDER` names a folder of marks made by tools/marks.py: where a second, larger model
+hears words start. A recording with marks there has the joins the signal shows moved to them
+(edges.py), and its result says so, as `marks`.
+
 The acoustic model is tawqit-small where data/vendor has it, and quran-asr-tiny where it
 does not; `--model FOLDER` names another. Each result says which made it, as `model`.
 """
@@ -23,8 +27,11 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
+import numpy as np
+
 from .acoustic import Acoustic
 from .audio import SAMPLE_RATE, decode, playable
+from .edges import mark
 from .joins import find as find_joins
 from .reading import ayah_ends, settle
 from .locate import Locator
@@ -78,6 +85,7 @@ def main() -> None:
     parser.add_argument("--refresh", action="store_true", help="redo every recording already in --out")
     parser.add_argument("--surah", type=int, help="the surah the given files are from, if known")
     parser.add_argument("--ayahs", help="with --surah: one ayah, or a range such as 1-5")
+    parser.add_argument("--marks", type=Path, help="folder of marks made by tools/marks.py, to move joins to")
     args = parser.parse_args()
     if args.ayahs and not args.surah:
         parser.error("--ayahs needs --surah")
@@ -105,8 +113,10 @@ def main() -> None:
         before = json.loads(old.read_text(encoding="utf-8")) if old.exists() else {}
         # A file named on the command line takes the hint given there; one being redone keeps its own.
         mine = hint if file in given else before.get("hint")
+        # Its marks are in the folder named here, or where they were when it was last done.
+        marks = args.marks / f"{name_of(file)}.npy" if args.marks else Path(before["marks"]) if before.get("marks") else None
         try:
-            print(write(file, args.out, acoustic, corpus, locator, tajweed, title=before.get("title"), hint=mine))
+            print(write(file, args.out, acoustic, corpus, locator, tajweed, title=before.get("title"), hint=mine, marks=marks))
         except ValueError as error:  # a surah or ayah that does not exist
             parser.error(str(error))
 
@@ -117,12 +127,12 @@ def name_of(file: Path) -> str:
 
 def write(
     file: Path, out: Path, acoustic: Acoustic, corpus: Corpus, locator: Locator, tajweed: Tajweed | None,
-    *, title: str | None = None, hint: dict | None = None,
+    *, title: str | None = None, hint: dict | None = None, marks: Path | None = None,
 ) -> str:  # fmt: skip
     """Transcribe one recording into `out`; returns a one-line summary.
 
     `hint` is what the caller knows of where the recording is from: {"surah": n, "ayahs":
-    [first, last] or None}.
+    [first, last] or None}. `marks` is the recording's file of marks, if it has one.
     """
     within = corpus.span(hint["surah"], *(hint["ayahs"] or ())) if hint else None
     wave = decode(str(file))
@@ -131,6 +141,8 @@ def write(
     result = transcribe(wave, acoustic, corpus, locator, within=within)
     took = time.perf_counter() - started
     words = rows(result, corpus, tajweed)
+    marks = marks if marks is not None and marks.exists() else None
+    moved = mark(words, np.load(marks)[:, 0]) if marks else None
     # The sounds two words share, then each word's rules as they held where the reciter
     # stopped and where they read on (reading.py).
     shared = find_joins(words)
@@ -150,6 +162,7 @@ def write(
         "model": acoustic.name,
         "made": time.strftime("%Y-%m-%d %H:%M:%S"),
         "hint": hint,
+        "marks": str(marks) if marks else None,
         "pieces": [
             {
                 "start": round(p.start, 2), "end": round(p.end, 2), "words": p.words,
@@ -172,6 +185,8 @@ def write(
     partial.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
     partial.replace(out / f"{name}.json")
     summary = f"{name}: {len(words)} words from {seconds / 60:.1f} min of audio in {took:.1f} s"
+    if moved:
+        summary += f"; {moved['moved to a mark']} of {moved['joins the signal shows']} joins the signal shows moved to a mark"
     choices = [f"{a} to {b}" for p in record["pieces"] for a, b in p["could_be"]]
     return summary + (f"; fits equally well at {', '.join(choices)}" if choices and not words else "")
 
