@@ -11,6 +11,8 @@ short_description: Every word and letter of ten Quran recitations, timed
 
 # Tawqit
 
+[🎧 Demo](https://huggingface.co/spaces/kkamranxyz/tawqit) · [📚 Dataset](https://huggingface.co/datasets/kkamranxyz/tawqit-quran-timings) · [🔤 tawqit-letters](https://huggingface.co/kkamranxyz/tawqit-letters) · [🎯 tawqit-edges](https://huggingface.co/kkamranxyz/tawqit-edges) · [💻 Code](https://github.com/spa5k/tawqit)
+
 Listen to ten complete recitations of the Quran with every word and letter lit as it is
 heard, the tajweed rules coloured, and the reciter's pauses and repeats shown. The timings are
 [kkamranxyz/tawqit-quran-timings](https://huggingface.co/datasets/kkamranxyz/tawqit-quran-timings),

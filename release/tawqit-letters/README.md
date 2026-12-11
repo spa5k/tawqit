@@ -9,6 +9,10 @@ tags: [quran, recitation, ctc, forced-alignment, arabic]
 
 # tawqit-letters
 
+[🎧 Demo](https://huggingface.co/spaces/kkamranxyz/tawqit) · [📚 Dataset](https://huggingface.co/datasets/kkamranxyz/tawqit-quran-timings) · [🔤 tawqit-letters](https://huggingface.co/kkamranxyz/tawqit-letters) · [🎯 tawqit-edges](https://huggingface.co/kkamranxyz/tawqit-edges) · [💻 Code](https://github.com/spa5k/tawqit)
+
+![tawqit-letters against quran-asr-small](images/letters.png)
+
 The letter model of [tawqit](https://github.com/spa5k/tawqit), an open engine that takes any
 recording of the Quran, with no hint of what is recited, and times every word and letter in it.
 

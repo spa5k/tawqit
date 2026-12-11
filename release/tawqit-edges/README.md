@@ -9,6 +9,10 @@ tags: [quran, recitation, word-timing, forced-alignment, arabic]
 
 # tawqit-edges
 
+[🎧 Demo](https://huggingface.co/spaces/kkamranxyz/tawqit) · [📚 Dataset](https://huggingface.co/datasets/kkamranxyz/tawqit-quran-timings) · [🔤 tawqit-letters](https://huggingface.co/kkamranxyz/tawqit-letters) · [🎯 tawqit-edges](https://huggingface.co/kkamranxyz/tawqit-edges) · [💻 Code](https://github.com/spa5k/tawqit)
+
+![Word joins placed within 20 ms](images/edges.png)
+
 The second model of [tawqit](https://github.com/spa5k/tawqit): it says, for every 10 ms of a
 recording of the Quran, how strongly a word starts there and how strongly one ends, without
 being told which words they are.

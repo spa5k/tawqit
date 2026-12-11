@@ -18,14 +18,22 @@ configs:
 
 # Tawqit Quran Timings
 
-When every word and every letter is heard in ten complete recitations of the Quran: 305
-hours, 799,520 word readings, each with its letters, made by
+[🎧 Demo](https://huggingface.co/spaces/kkamranxyz/tawqit) · [📚 Dataset](https://huggingface.co/datasets/kkamranxyz/tawqit-quran-timings) · [🔤 tawqit-letters](https://huggingface.co/kkamranxyz/tawqit-letters) · [🎯 tawqit-edges](https://huggingface.co/kkamranxyz/tawqit-edges) · [💻 Code](https://github.com/spa5k/tawqit)
+
+![Tawqit: 10 recitations, 305 hours, 799,520 word readings](images/overview.png)
+
+Word- and letter-level timings for ten complete recitations of the Quran: 305 hours,
+799,520 word readings, each with its letters and their tajweed rules, made by
 [tawqit](https://github.com/spa5k/tawqit) with no hand labelling and no hint of what was
 recited.
 
 Each recording is a whole surah as [QuranicAudio](https://quranicaudio.com) publishes it. The
 recordings are not included; every surah's row gives its address, and times are milliseconds
 from the start of that file as decoded.
+
+![The ten reciters](images/reciters.png)
+
+<details><summary>The same as a table</summary>
 
 | Reciter | Style | Hours | Words found, of 77,430 | Unsure | Words read again | Letters timed by the aligner |
 |---|---|---|---|---|---|---|
@@ -39,6 +47,8 @@ from the start of that file as decoded.
 | Abdul Basit Abdus-Samad | mujawwad | 58.6 | 77,321 | 834 | 3,634 | 97.1% |
 | Yasser ad-Dussary | murattal | 25.9 | 77,429 | 59 | 4,388 | 98.2% |
 | Khalifah al-Tunaiji | murattal | 27.5 | 77,430 | 50 | 1,282 | 99.4% |
+
+</details>
 
 ## What is in it
 
@@ -69,6 +79,8 @@ A word row:
 - `confidence` is the letter model's; under 0.5 counts as unsure above.
 
 ## How it was made
+
+![The demo: Hani ar-Rifai reciting al-Kahf](images/demo.png)
 
 1. [tawqit-letters](https://huggingface.co/kkamranxyz/tawqit-letters), a Conformer-CTC letter
    model, hears the recording and the engine finds where in the Quran it is and aligns every
