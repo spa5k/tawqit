@@ -153,7 +153,18 @@ async function get<T>(url: string): Promise<T> {
   return response.json();
 }
 
-export const fetchRecordings = () => get<Summary[]>("/api/recordings");
+// Built with VITE_TAWQIT_STATIC set, the page is a site of its own: the results are files beside
+// it (tools/demo_static.py writes them) and each recording plays from where it is published.
+const STATIC = !!import.meta.env.VITE_TAWQIT_STATIC;
+const DATA = `${import.meta.env.BASE_URL}data`;
+const published = new Map<string, string>();
+
+export async function fetchRecordings(): Promise<Summary[]> {
+  if (!STATIC) return get<Summary[]>("/api/recordings");
+  const list = await get<(Summary & { audio: string })[]>(`${DATA}/recordings.json`);
+  for (const r of list) published.set(r.name, r.audio);
+  return list;
+}
 // The mushaf typeface was drawn for its publisher's own spelling of the text, which writes the
 // "open" tanween (fathatan, dammatan, kasratan with the strokes staggered) at other code points
 // than ours. Without this the font has no shape for them and leaves a hole. The text is not
@@ -161,11 +172,12 @@ export const fetchRecordings = () => get<Summary[]>("/api/recordings");
 const OPEN_TANWEEN: Record<string, string> = { "\u08F0": "\u0657", "\u08F1": "\u065E", "\u08F2": "\u0656", "\u200F": "" };
 const forMushafFont = (text: string) => text.replace(/[\u08F0-\u08F2\u200F]/g, (c) => OPEN_TANWEEN[c]);
 
-export const fetchOverviews = () => get<{ name: string; title: string; source: string; recordings: number }[]>("/api/overviews");
+export const fetchOverviews = async () =>
+  STATIC ? [] : get<{ name: string; title: string; source: string; recordings: number }[]>("/api/overviews");
 export const fetchOverview = (name: string) => get<Overview>(`/api/overviews/${encodeURIComponent(name)}`);
 
 export async function fetchRecording(name: string): Promise<Recording> {
-  const recording = await get<Recording>(`/api/recordings/${encodeURIComponent(name)}`);
+  const recording = await get<Recording>(STATIC ? `${DATA}/recordings/${encodeURIComponent(name)}.json` : `/api/recordings/${encodeURIComponent(name)}`);
   for (const word of recording.words) {
     const cuts = word.cuts?.length ? word.cuts : [0];
     word.parts = cuts.map((from, k) => ({
@@ -180,7 +192,7 @@ export async function fetchRecording(name: string): Promise<Recording> {
   }
   return recording;
 }
-export const audioUrl = (name: string) => `/api/audio/${encodeURIComponent(name)}`;
+export const audioUrl = (name: string) => (STATIC ? (published.get(name) ?? "") : `/api/audio/${encodeURIComponent(name)}`);
 
 const SURAHS = [
   "al-Fatihah", "al-Baqarah", "Al Imran", "an-Nisa", "al-Ma'idah", "al-An'am", "al-A'raf", "al-Anfal", "at-Tawbah", "Yunus",
