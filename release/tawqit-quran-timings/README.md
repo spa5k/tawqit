@@ -18,8 +18,8 @@ configs:
 
 # Tawqit Quran Timings
 
-When every word and every letter is heard in ten complete recitations of the Quran: {HOURS}
-hours, {READINGS} word readings, each with its letters, made by
+When every word and every letter is heard in ten complete recitations of the Quran: 305
+hours, 799,520 word readings, each with its letters, made by
 [tawqit](https://github.com/spa5k/tawqit) with no hand labelling and no hint of what was
 recited.
 
@@ -27,7 +27,18 @@ Each recording is a whole surah as [QuranicAudio](https://quranicaudio.com) publ
 recordings are not included; every surah's row gives its address, and times are milliseconds
 from the start of that file as decoded.
 
-{TABLE}
+| Reciter | Style | Hours | Words found, of 77,430 | Unsure | Words read again | Letters timed by the aligner |
+|---|---|---|---|---|---|---|
+| Hani ar-Rifai | murattal | 25.3 | 77,430 | 199 | 1,724 | 98.7% |
+| Abdur-Rahman as-Sudais | murattal | 21.0 | 77,429 | 68 | 1,809 | 98.2% |
+| Sa'ud ash-Shuraym | murattal | 18.1 | 77,427 | 43 | 1,697 | 99.3% |
+| Abu Bakr ash-Shatri | murattal | 25.8 | 77,429 | 36 | 4,972 | 99.6% |
+| Mahmoud Khalil al-Husary | murattal | 42.6 | 77,411 | 270 | 1,511 | 99.4% |
+| Muhammad Siddiq al-Minshawi | murattal | 28.8 | 77,430 | 48 | 2,195 | 99.5% |
+| Abdul Basit Abdus-Samad | murattal | 31.0 | 77,430 | 73 | 2,142 | 99.6% |
+| Abdul Basit Abdus-Samad | mujawwad | 58.6 | 77,321 | 834 | 3,634 | 97.1% |
+| Yasser ad-Dussary | murattal | 25.9 | 77,429 | 59 | 4,388 | 98.2% |
+| Khalifah al-Tunaiji | murattal | 27.5 | 77,430 | 50 | 1,282 | 99.4% |
 
 ## What is in it
 
@@ -46,9 +57,7 @@ words = load_dataset("kkamranxyz/tawqit-quran-timings", "words", split="train")
 A word row:
 
 ```json
-{"reciter": "hani-ar-rifai", "surah": 1, "ayah": 2, "word": 1, "text": "ٱلۡحَمۡدُ",
- "start_ms": 5760, "end_ms": 6450, "confidence": 0.998, "repeat": false, "last_reading": true,
- "refined": true, "letters": [{"text": "ٱ", "start_ms": 5760, "end_ms": 5810, "rule": "hamzat_wasl"}, ...]}
+{"reciter": "hani-ar-rifai", "surah": 1, "ayah": 2, "word": 1, "text": "ٱلۡحَمۡدُ", "start_ms": 5080, "end_ms": 6100, "confidence": 0.984, "repeat": false, "last_reading": true, "refined": true, "letters": [{"text": "ٱ", "start_ms": 5080, "end_ms": 5160, "rule": null}, ...]}
 ```
 
 - `repeat` is true for a word read again: a reciter who goes back to an earlier word in the
