@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Errored, For, isPending, Loading, onSettled, refresh, Show } from "solid-js";
-import { clock, fetchOverview, fetchOverviews, fetchRecording, fetchRecordings, kindOf, pretty, rangeOf, surahName, type Summary } from "./api";
+import { STATIC, clock, fetchOverview, fetchOverviews, fetchRecording, fetchRecordings, kindOf, pretty, rangeOf, surahName, type Summary } from "./api";
 import { Compare } from "./Compare";
 import { Player } from "./Player";
 
@@ -94,9 +94,14 @@ export function App() {
           <aside class="library">
             <header>
               <h1>tawqit</h1>
-              <span class="live" title="This page reloads its data whenever a result file changes">
-                <i /> {isPending(() => recording()) ? "loading…" : `live${updated() ? ` · ${updated()}` : ""}`}
-              </span>
+              <Show
+                when={!STATIC}
+                fallback={<span class="live">{isPending(() => recording()) ? "loading…" : "every word and letter, timed"}</span>}
+              >
+                <span class="live" title="This page reloads its data whenever a result file changes">
+                  <i /> {isPending(() => recording()) ? "loading…" : `live${updated() ? ` · ${updated()}` : ""}`}
+                </span>
+              </Show>
             </header>
             <input type="search" placeholder={`Search ${recordings().length} recordings`} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
             <nav>
@@ -104,7 +109,7 @@ export function App() {
                 {(group) => (
                   <>
                     <h2>
-                      {group().kind} <small>{group().count}</small>
+                      {group().kind} <small>{group().rows.length < group().count ? group().rows.length : group().count}</small>
                     </h2>
                     <Show when={group().kind === "From quran.com" && !query()}>
                       <For each={overviews()}>
@@ -164,6 +169,17 @@ export function App() {
                 <p class="empty">Nothing matches.</p>
               </Show>
             </nav>
+            <Show when={STATIC}>
+              <footer class="about">
+                <p>Timed from the audio alone by tawqit: no hint of what is recited, no hand labelling. Recordings from QuranicAudio.</p>
+                <div class="links">
+                  <a href="https://huggingface.co/datasets/kkamranxyz/tawqit-quran-timings" target="_blank" rel="noopener">Dataset</a>
+                  <a href="https://huggingface.co/kkamranxyz/tawqit-letters" target="_blank" rel="noopener">tawqit-letters</a>
+                  <a href="https://huggingface.co/kkamranxyz/tawqit-edges" target="_blank" rel="noopener">tawqit-edges</a>
+                  <a href="https://github.com/spa5k/tawqit" target="_blank" rel="noopener">Code</a>
+                </div>
+              </footer>
+            </Show>
           </aside>
           <Show
             when={overview()}

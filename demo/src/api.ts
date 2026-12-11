@@ -155,7 +155,7 @@ async function get<T>(url: string): Promise<T> {
 
 // Built with VITE_TAWQIT_STATIC set, the page is a site of its own: the results are files beside
 // it (tools/demo_static.py writes them) and each recording plays from where it is published.
-const STATIC = !!import.meta.env.VITE_TAWQIT_STATIC;
+export const STATIC = !!import.meta.env.VITE_TAWQIT_STATIC;
 const DATA = `${import.meta.env.BASE_URL}data`;
 const published = new Map<string, string>();
 

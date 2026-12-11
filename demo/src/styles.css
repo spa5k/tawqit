@@ -226,6 +226,38 @@ kbd {
   font-weight: 400;
 }
 
+/* Where the site's timings and models are published (the site built on its own). */
+.library .about {
+  padding: 0.75rem 1rem 0.9rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.library .about p {
+  margin: 0 0 0.5rem;
+}
+
+.library .about .links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.library .about a {
+  padding: 0.2rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--accent);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.library .about a:hover {
+  background: var(--accent-soft);
+}
+
 /* A reciter with many recordings: one row, opening on a compact list of its surahs. */
 .library .reciter {
   margin: 0.1rem 0;
