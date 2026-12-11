@@ -44,6 +44,7 @@ BURST_RISE = 0.3  # a jump this large in sound activity within 30 ms
 # percentile (experiment 2).
 NEAR_EARLY_S = 0.15
 NEAR_LATE_S = 0.12
+ASTRAY_S = 0.1  # how far outside its word a letter of the aligner's may fall before its letters are not taken
 MERGING = joins.MERGED | joins.HIDDEN
 NASAL = set("ںن۾م")
 SHORT = {"َ", "ُ", "ِ"}  # the short vowels, in the aligner's phones
@@ -255,7 +256,7 @@ def merge(
     in `coarse`. A group the aligner could not do is left as it was. `activity` is the
     recording's sound activity (signal.activity), used to second-guess a group's outer edges.
     """
-    done = skipped = kept = 0
+    done = skipped = kept = strayed = 0
     vowel_s = _short_vowel(index, aligned)
     for group in index:
         answer = aligned.get(group["id"])
@@ -377,6 +378,11 @@ def merge(
                         long += mine[at][1] - mine[at][0]
                 held.append(round(long, 3) if long else None)
                 kinds.append(kind if long else None)
+            # Where the word's edges are not the aligner's (the engine's were kept, see above),
+            # the aligner may have the word's sounds somewhere else: partly in the word before
+            # or after. Its letters, held to the word's edges, would pile up on them, one letter
+            # taking the whole word. There the engine's letters stand.
+            astray = any(t is not None and not word["start"] - ASTRAY_S <= t <= word["end"] + ASTRAY_S for t in starts[1:])
             # A silent letter has no moment of its own: it goes with the next sounded letter.
             following = word["end"]
             for j in range(len(starts) - 1, -1, -1):
@@ -394,15 +400,16 @@ def merge(
                 held[taking[0]], kinds[taking[0]] = round(end - start, 3), "nasal"
             if k - 1 in halved and held:
                 held[0], kinds[0] = round(halved[k - 1][1] - halved[k - 1][0], 3), "nasal"
-            if apart:
+            if apart or astray:
                 starts, held, kinds = word["coarse_letters"], [None] * len(starts), [None] * len(starts)
             word["letters"] = [round(min(max(t, word["start"]), word["end"]), 3) for t in starts]
             word["held"] = held
             word["sound"] = kinds
-            word["fine"] = not apart
-            done += not apart
+            word["fine"] = not (apart or astray)
+            done += not (apart or astray)
             kept += apart
-    return {"refined": done, "left as they were": skipped, "boundaries left to the engine": kept}
+            strayed += astray and not apart
+    return {"refined": done, "left as they were": skipped, "boundaries left to the engine": kept, "letters left to the engine": strayed}
 
 
 def count_unit(words: list[dict]) -> float | None:
