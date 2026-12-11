@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Errored, For, isPending, Loading, onSettled, refresh, Show } from "solid-js";
-import { clock, fetchOverview, fetchOverviews, fetchRecording, fetchRecordings, kindOf, pretty, rangeOf, type Summary } from "./api";
+import { clock, fetchOverview, fetchOverviews, fetchRecording, fetchRecordings, kindOf, pretty, rangeOf, surahName, type Summary } from "./api";
 import { Compare } from "./Compare";
 import { Player } from "./Player";
 
@@ -8,6 +8,12 @@ const ALL = "all:"; // in the address before the name of an overview, where one 
 const KINDS = ["Reciters", "From quran.com", "From YouTube", "Yours", "Learners"];
 // The group a recording is listed under already says where it is from.
 const titleOf = (r: { name: string; title?: string | null }) => (r.title ?? pretty(r.name)).replace(/^(YouTube|Learner clip): /, "");
+
+/** "1 h 55" or "7 min" or "40 s". */
+const hours = (seconds: number) => {
+  const m = Math.round(seconds / 60);
+  return seconds < 60 ? `${Math.round(seconds)} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
+};
 
 export function App() {
   // The recording in view is named in the address, so that a reload or a link comes back to it.
@@ -41,8 +47,21 @@ export function App() {
       if (wanted && !`${titleOf(r)} ${r.name} ${rangeOf(r.first, r.last)}`.toLowerCase().includes(wanted)) continue;
       found.set(kindOf(r.name), [...(found.get(kindOf(r.name)) ?? []), r]);
     }
-    return KINDS.filter((kind) => found.has(kind)).map((kind) => ({ kind, items: found.get(kind)! }));
+    return KINDS.filter((kind) => found.has(kind)).map((kind) => {
+      // A reciter with many recordings (a whole Quran, say) is one row that opens on its surahs.
+      const byTitle = new Map<string, Summary[]>();
+      for (const r of found.get(kind)!) byTitle.set(titleOf(r), [...(byTitle.get(titleOf(r)) ?? []), r]);
+      const rows = [...byTitle].map(([title, items]) => ({ title, items }));
+      return { kind, count: found.get(kind)!.length, rows };
+    });
   });
+  // The reciter whose surahs are listed: the one being listened to, until another is opened.
+  const [opened, setOpened] = createSignal<string | null | undefined>(undefined);
+  const current = createMemo(() => {
+    const r = recordings().find((r) => r.name === name());
+    return r ? titleOf(r) : undefined;
+  });
+  const isOpen = (title: string) => !!query().trim() || (opened() === undefined ? current() : opened()) === title;
   const choose = (which: string) => {
     setPicked(which);
     history.replaceState(null, "", `#${encodeURIComponent(which)}`);
@@ -85,7 +104,7 @@ export function App() {
                 {(group) => (
                   <>
                     <h2>
-                      {group().kind} <small>{group().items.length}</small>
+                      {group().kind} <small>{group().count}</small>
                     </h2>
                     <Show when={group().kind === "From quran.com" && !query()}>
                       <For each={overviews()}>
@@ -97,14 +116,45 @@ export function App() {
                         )}
                       </For>
                     </Show>
-                    <For each={group().items} keyed={(r) => r.name}>
-                      {(r) => (
-                        <button class={{ on: r().name === name(), nothing: !r().words }} onClick={() => choose(r().name)}>
-                          <b>{titleOf(r())}</b>
-                          <span>
-                            {rangeOf(r().first, r().last)} · {clock(r().seconds).slice(0, -2)}
-                          </span>
-                        </button>
+                    <For each={group().rows} keyed={(row) => row.title}>
+                      {(row) => (
+                        <Show
+                          when={row().items.length > 3}
+                          fallback={
+                            <For each={row().items} keyed={(r) => r.name}>
+                              {(r) => (
+                                <button class={{ on: r().name === name(), nothing: !r().words }} onClick={() => choose(r().name)}>
+                                  <b>{titleOf(r())}</b>
+                                  <span>
+                                    {rangeOf(r().first, r().last)} · {clock(r().seconds).slice(0, -2)}
+                                  </span>
+                                </button>
+                              )}
+                            </For>
+                          }
+                        >
+                          <div class={["reciter", { open: isOpen(row().title), here: current() === row().title }]}>
+                            <button class="who" onClick={() => setOpened(isOpen(row().title) && !query().trim() ? null : row().title)}>
+                              <b>{row().title}</b>
+                              <span>
+                                {row().items.length} surahs · {hours(row().items.reduce((t, r) => t + r.seconds, 0))}
+                              </span>
+                            </button>
+                            <Show when={isOpen(row().title)}>
+                              <div class="surahs">
+                                <For each={row().items} keyed={(r) => r.name}>
+                                  {(r) => (
+                                    <button class={{ on: r().name === name(), nothing: !r().words }} onClick={() => choose(r().name)} title={rangeOf(r().first, r().last)}>
+                                      <i>{r().first.split(":")[0]}</i>
+                                      <b>{r().first ? surahName(Number(r().first.split(":")[0])) : "nothing found"}</b>
+                                      <small>{hours(r().seconds)}</small>
+                                    </button>
+                                  )}
+                                </For>
+                              </div>
+                            </Show>
+                          </div>
+                        </Show>
                       )}
                     </For>
                   </>

@@ -226,6 +226,91 @@ kbd {
   font-weight: 400;
 }
 
+/* A reciter with many recordings: one row, opening on a compact list of its surahs. */
+.library .reciter {
+  margin: 0.1rem 0;
+  border-radius: 9px;
+}
+
+.library .reciter.open {
+  background: var(--bg);
+  padding-bottom: 0.3rem;
+}
+
+.library nav .reciter button.who {
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+  padding-right: 1.6rem;
+}
+
+.library nav .reciter button.who::after {
+  content: "›";
+  position: absolute;
+  right: 0.6rem;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--muted);
+  font-size: 16px;
+  transition: rotate 0.15s;
+}
+
+.library nav .reciter.open button.who::after {
+  rotate: 90deg;
+}
+
+.library nav .reciter.here:not(.open) button.who b::before {
+  content: "";
+  display: inline-block;
+  width: 0.45em;
+  height: 0.45em;
+  margin-right: 0.4em;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
+.library .surahs {
+  display: grid;
+  max-height: 22rem;
+  overflow-y: auto;
+  padding: 0 0.25rem;
+}
+
+.library nav .surahs button {
+  grid-template-columns: 1.8rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.22rem 0.4rem;
+  border-radius: 6px;
+}
+
+.library nav .surahs button:hover {
+  background: var(--panel);
+}
+
+.library nav .surahs button.on {
+  background: var(--accent-soft);
+}
+
+.library nav .surahs i {
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.library nav .surahs b {
+  font-weight: 450;
+  font-size: 13px;
+}
+
+.library nav .surahs small {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* One recording: what it is, its text beside the lists, and the player at the foot. */
 .work {
   display: grid;
